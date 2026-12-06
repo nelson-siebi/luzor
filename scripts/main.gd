@@ -8,8 +8,8 @@ const RemoteCarScript = preload("res://scripts/net/remote_car.gd")
 const HARBOR_HDRI := preload("res://assets/hdri/douala_harbor_2k.hdr")
 const SFX_PICKUP := preload("res://assets/audio/packs/ui_countdown/confirmation_002.ogg")
 const SFX_EXPLOSION := preload("res://assets/audio/packs/impacts/impactMetal_heavy_002.ogg")
-const MUSIC_LOOP := preload("res://assets/audio/music/race_loop_afro.wav")
-const AMBIENCE_LOOP := preload("res://assets/audio/ambience/harbor_ambience.wav")
+const MUSIC_LOOP := preload("res://assets/audio/music/race_loop_afro.ogg")
+const AMBIENCE_LOOP := preload("res://assets/audio/ambience/harbor_ambience.ogg")
 
 var track: TrackBuilder
 var player: ArcadeCar
@@ -21,6 +21,8 @@ var split_hud_lbls: Array[Label] = []
 var split_standings_lbl: Label = null
 var rivals: Array[AICar] = []
 var hud: RaceHUD
+var main_env: Environment = null
+var main_sun: DirectionalLight3D = null
 var countdown_sfx: AudioStreamPlayer
 var world_sfx: AudioStreamPlayer
 var music_player: AudioStreamPlayer
@@ -158,6 +160,7 @@ func _physics_process(delta: float) -> void:
 				)
 		if player.race_started and not race_is_finished:
 			race_elapsed_sec += delta
+			GameState.tick_adaptive_quality(delta, get_viewport(), main_env, main_sun)
 			if GameState.game_mode == "TIME_TRIAL":
 				_update_time_trial_ghost(delta)
 			elif GameState.game_mode == "TUTORIAL":
@@ -421,7 +424,9 @@ func _setup_environment() -> void:
 	sun.directional_shadow_max_distance = 155.0
 	sun.shadow_blur = 1.0
 	add_child(sun)
-	GameState.apply_graphics_to_env(env, sun)
+	main_env = env
+	main_sun = sun
+	GameState.apply_graphics_to_env(env, sun, get_viewport())
 
 
 func _spawn_racers() -> void:
@@ -677,18 +682,21 @@ func _on_hud_pause() -> void:
 
 
 func _on_in_race_joy_changed(device: int, connected: bool) -> void:
-	if connected or race_is_finished:
+	if race_is_finished:
 		return
 	var dev_token := "JOY%d" % device
 	var affected := false
 	for hp in human_players:
-		if is_instance_valid(hp) and hp.input_device == dev_token:
+		if is_instance_valid(hp) and (hp.input_device == dev_token or hp.input_device == "AUTO"):
 			affected = true
 			break
 	if affected and hud:
-		get_tree().paused = true
-		hud.set_pause_visible(true)
-		hud.set_countdown_text("MANETTE %d DÉCONNECTÉE" % (device + 1), Color(1.0, 0.34, 0.28))
+		if not connected:
+			get_tree().paused = true
+			hud.set_pause_visible(true)
+			hud.set_countdown_text("MANETTE %d DÉCONNECTÉE" % (device + 1), Color(1.0, 0.34, 0.28))
+		elif get_tree().paused:
+			hud.set_countdown_text("MANETTE %d RECONNECTÉE" % (device + 1), Color(0.14, 0.90, 0.30))
 
 
 func _on_hud_restart() -> void:

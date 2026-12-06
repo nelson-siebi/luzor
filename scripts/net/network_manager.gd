@@ -155,7 +155,7 @@ func start_lan_discovery() -> void:
 		emit_signal("lan_hosts_updated", [])
 		return
 	_udp_listener = PacketPeerUDP.new()
-	var err := _udp_listener.bind(DISCOVERY_PORT)
+	var err := _udp_listener.bind(DISCOVERY_PORT, "0.0.0.0")
 	if err != OK:
 		# Fallback if another local instance already bound DISCOVERY_PORT on same PC
 		_udp_listener.close()

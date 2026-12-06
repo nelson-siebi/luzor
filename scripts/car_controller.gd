@@ -328,8 +328,8 @@ func apply_collision_response(push_offset: Vector3, delta_vel: Vector3, yaw_vel_
 
 
 func _read_simultaneous_inputs() -> Dictionary:
-	# Never read keyboard or gamepad if this window is in the background (prevents 2 local windows sharing 1 pad!)
-	if not split_screen_mode and get_window() != null and not get_window().has_focus():
+	# Never read keyboard or gamepad if this window is in the background on desktop (prevents 2 local windows sharing 1 pad!)
+	if not split_screen_mode and not OS.has_feature("web") and get_window() != null and not get_window().has_focus():
 		return {
 			"gas": 0.0,
 			"brake": 0.0,
@@ -349,12 +349,18 @@ func _read_simultaneous_inputs() -> Dictionary:
 
 	var use_kb := (dev == "AUTO" or dev == "KB1" or dev == "KB2")
 	var prefix := "p2_" if dev == "KB2" else "p1_"
+	var pads := Input.get_connected_joypads()
 	var joy_id := -1
 	if dev == "AUTO":
-		joy_id = 0
+		if pads.size() > 0:
+			joy_id = pads[0]
 	elif dev.begins_with("JOY"):
-		joy_id = int(dev.substr(3))
-	var has_joy := (joy_id >= 0 and Input.get_connected_joypads().has(joy_id))
+		var slot_idx := int(dev.substr(3))
+		if pads.has(slot_idx):
+			joy_id = slot_idx
+		elif slot_idx >= 0 and slot_idx < pads.size():
+			joy_id = pads[slot_idx]
+	var has_joy := (joy_id >= 0 and pads.has(joy_id))
 
 	var k_gas := false
 	var k_brk := false
@@ -414,9 +420,21 @@ func _read_simultaneous_inputs() -> Dictionary:
 			gas_val = maxf(gas_val, clampf(rt, 0.0, 1.0))
 		if lt > 0.08:
 			brk_val = maxf(brk_val, clampf(lt, 0.0, 1.0))
+		if Input.is_joy_button_pressed(joy_id, JOY_BUTTON_DPAD_UP):
+			gas_val = 1.0
+		if Input.is_joy_button_pressed(joy_id, JOY_BUTTON_DPAD_DOWN):
+			brk_val = 1.0
+		if GameState.joy_bindings.has("gas") and Input.is_joy_button_pressed(joy_id, int(GameState.joy_bindings["gas"])):
+			gas_val = 1.0
+		if GameState.joy_bindings.has("brake") and Input.is_joy_button_pressed(joy_id, int(GameState.joy_bindings["brake"])):
+			brk_val = 1.0
 		var lx := Input.get_joy_axis(joy_id, JOY_AXIS_LEFT_X)
 		if absf(lx) > 0.14:
 			steer_val = clampf(-lx, -1.0, 1.0)
+		elif Input.is_joy_button_pressed(joy_id, JOY_BUTTON_DPAD_LEFT):
+			steer_val = 1.0
+		elif Input.is_joy_button_pressed(joy_id, JOY_BUTTON_DPAD_RIGHT):
+			steer_val = -1.0
 		k_drift = k_drift or Input.is_joy_button_pressed(joy_id, GameState.get_joy_binding("drift"))
 		k_fire = k_fire or Input.is_joy_button_pressed(joy_id, GameState.get_joy_binding("fire"))
 		k_rear = k_rear or Input.is_joy_button_pressed(joy_id, GameState.get_joy_binding("rear_fire"))
@@ -562,10 +580,17 @@ func _physics_process(delta: float) -> void:
 			_reset_to_safe()
 		return
 
-	# Power-up trigger (Forward [E] or Rear Tactical Fire [V] / Brake+E) — NEVER triggers free turbo when empty!
+	# Power-up trigger (Forward [E / X] or Rear Tactical Fire [V / B]) — auto-selects non-empty slot if active slot is empty!
 	if inp["fire_just"] or inp["rear_fire_just"]:
+		if powerup_slots[active_slot] == "":
+			for s_idx in range(3):
+				if powerup_slots[s_idx] != "":
+					active_slot = s_idx
+					break
 		if powerup_slots[active_slot] != "":
-			var is_rear := bool(inp["rear_fire_just"]) or (brk > 0.5 and powerup_slots[active_slot] == "LIGHTNING")
+			var is_rear := bool(inp["rear_fire_just"]) and not bool(inp["fire_just"])
+			if not is_rear and brk > 0.5 and powerup_slots[active_slot] == "LIGHTNING":
+				is_rear = true
 			_activate_powerup(is_rear)
 
 	# Dedicated Drift-Nitro Boost button [Shift / Y] only when drift nitro gauge is charged!

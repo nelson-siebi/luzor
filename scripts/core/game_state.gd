@@ -32,7 +32,10 @@ var music_volume: float = 0.85
 var sfx_volume: float = 0.90
 var steer_assist: bool = false
 var steer_sensitivity: float = 1.0 # 0.75 (Douce), 1.0 (Normale), 1.25 (Nerveuse)
-var graphics_quality: String = "MEDIUM" # "LOW", "MEDIUM", "HIGH"
+var graphics_quality: String = "HIGH" # "AUTO", "LOW", "MEDIUM", "HIGH"
+var adaptive_tier: String = "HIGH"
+var _fps_low_timer: float = 0.0
+var _fps_high_timer: float = 0.0
 var fullscreen: bool = false
 var speed_fx_enabled: bool = true
 var intro_shown: bool = false
@@ -95,6 +98,12 @@ func get_key_binding(action_id: String) -> int:
 
 
 func set_key_binding(action_id: String, keycode: int) -> void:
+	var old_kc: int = get_key_binding(action_id)
+	var pfx := "p1_" if action_id.begins_with("p1_") else ("p2_" if action_id.begins_with("p2_") else "")
+	if pfx != "":
+		for k in key_bindings.keys():
+			if str(k) != action_id and str(k).begins_with(pfx) and int(key_bindings[k]) == keycode:
+				key_bindings[k] = old_kc
 	key_bindings[action_id] = keycode
 	save_profile()
 
@@ -104,6 +113,14 @@ func get_joy_binding(action_id: String) -> int:
 
 
 func set_joy_binding(action_id: String, joy_btn: int) -> void:
+	var old_btn: int = int(joy_bindings.get(action_id, DEFAULT_JOY_BINDINGS.get(action_id, -1)))
+	for k in joy_bindings.keys():
+		if str(k) != action_id and int(joy_bindings[k]) == joy_btn:
+			if old_btn >= 0:
+				joy_bindings[k] = old_btn
+			else:
+				joy_bindings.erase(k)
+				break
 	joy_bindings[action_id] = joy_btn
 	save_profile()
 
@@ -190,12 +207,17 @@ func get_effective_car_spec(car_id: String) -> Dictionary:
 	return base
 
 
-func apply_graphics_to_env(env: Environment, sun: DirectionalLight3D = null) -> void:
+func apply_graphics_to_env(env: Environment, sun: DirectionalLight3D = null, vp: Viewport = null) -> void:
 	if env == null:
 		return
+	var is_web := OS.has_feature("web")
+	var eff := adaptive_tier if graphics_quality == "AUTO" else graphics_quality
 	# Native Godot 4.6 AgX Tonemapping for authentic AAA filmic highlights!
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	match graphics_quality:
+	if vp != null and not is_web:
+		# Keep crisp native 100% resolution in HIGH & MEDIUM on PC; only downscale in explicit LOW
+		vp.scaling_3d_scale = 0.85 if eff == "LOW" else 1.0
+	match eff:
 		"LOW":
 			env.glow_enabled = false
 			env.ssao_enabled = false
@@ -205,15 +227,15 @@ func apply_graphics_to_env(env: Environment, sun: DirectionalLight3D = null) -> 
 				sun.shadow_enabled = false
 		"HIGH":
 			env.glow_enabled = true
-			env.ssao_enabled = true
+			env.ssao_enabled = not is_web
 			env.ssao_radius = 1.6
 			env.ssao_intensity = 1.2
-			env.ssr_enabled = false # Kept off to stay stable on integrated GPUs while SSAO+AgX+Shadows shine
+			env.ssr_enabled = false
 			env.fog_enabled = true
 			if sun:
 				sun.shadow_enabled = true
 				sun.directional_shadow_max_distance = 195.0
-		_: # MEDIUM (balanced default for Intel HD 620 & mid-range mobile)
+		_: # MEDIUM (balanced default for Intel HD 620, Web & mobile)
 			env.glow_enabled = true
 			env.ssao_enabled = false
 			env.ssr_enabled = false
@@ -221,6 +243,36 @@ func apply_graphics_to_env(env: Environment, sun: DirectionalLight3D = null) -> 
 			if sun:
 				sun.shadow_enabled = true
 				sun.directional_shadow_max_distance = 150.0
+
+
+func tick_adaptive_quality(delta: float, vp: Viewport, env: Environment, sun: DirectionalLight3D) -> void:
+	if graphics_quality != "AUTO" or env == null:
+		return
+	var fps := Engine.get_frames_per_second()
+	if fps <= 0.0:
+		return
+	# Gentle hysteresis: never drop visual realism during brief shader/load dips
+	if fps < 24.0:
+		_fps_low_timer += delta
+		_fps_high_timer = 0.0
+		if _fps_low_timer >= 5.0:
+			_fps_low_timer = 0.0
+			var next_t := "MEDIUM" if adaptive_tier == "HIGH" else "LOW"
+			if next_t != adaptive_tier:
+				adaptive_tier = next_t
+				apply_graphics_to_env(env, sun, vp)
+	elif fps >= 50.0:
+		_fps_high_timer += delta
+		_fps_low_timer = 0.0
+		if _fps_high_timer >= 3.0:
+			_fps_high_timer = 0.0
+			var next_t := "MEDIUM" if adaptive_tier == "LOW" else "HIGH"
+			if next_t != adaptive_tier:
+				adaptive_tier = next_t
+				apply_graphics_to_env(env, sun, vp)
+	else:
+		_fps_low_timer = maxf(0.0, _fps_low_timer - delta * 0.5)
+		_fps_high_timer = maxf(0.0, _fps_high_timer - delta * 0.5)
 
 
 func get_car_color(car_id: String) -> Color:

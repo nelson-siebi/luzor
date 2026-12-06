@@ -20,6 +20,12 @@ assets/environment/props/island_tree_01/
 # Exported binaries
 build/
 
+# Python cache & local SQLite runtime DB
+__pycache__/
+*.pyc
+server/data/
+.impeccable/review/
+
 # OS files
 .DS_Store
 Thumbs.db

@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LUZOR — Jeu de Course Arcade &amp; Combat par Nelsius Studio</title>
+  <meta name="description" content="Pilotez entre Douala, la Savane et Tokyo Néon dans LUZOR. Jouez instantanément sur le Web ou téléchargez le client PC." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 17H3l2-6h11l3 6h-2"/>
+            <circle cx="7.5" cy="17" r="2.2"/>
+            <circle cx="16.5" cy="17" r="2.2"/>
+            <path d="M7 11l2.5-4h5l2 4"/>
+          </svg>
+        </span>
+        <span>
+          LUZOR
+          <span class="brand-sub">NELSIUS STUDIO</span>
+        </span>
+      </a>
+
+      <nav class="nav" aria-label="Navigation principale">
+        <a href="#circuits">Circuits</a>
+        <a href="#modes">Modes</a>
+        <a href="#garage">Garage</a>
+        <a href="#classement">Classement</a>
+        <a href="admin.html">Admin</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="open-auth-btn" class="btn btn-sm" type="button">Compte Pilote</button>
+        <a class="btn btn-primary btn-sm" href="/play/">Jouer</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <h1 class="hero-title">Course de rue et combat haute tension.</h1>
+          <p class="hero-lead">
+            Affrontez l’IA ou vos amis en écran scindé, en LAN et en ligne sur les quais du Port de Douala, la Savane du Nord et les autoroutes de Tokyo Néon.
+          </p>
+
+          <div class="hero-cta">
+            <a id="play-web-btn" class="btn btn-primary" href="/play/">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              Jouer maintenant (WebGL)
+            </a>
+            <a id="download-pc-btn" class="btn btn-amber" href="#download-pc">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
+              Télécharger PC (.EXE)
+            </a>
+            <button id="hero-account-btn" class="btn" type="button">Créer un compte</button>
+          </div>
+
+          <div class="telemetry-strip" aria-label="Spécifications plateformes">
+            <div class="telemetry-cell">
+              <span class="telemetry-label">Client WebGL (Gzip)</span>
+              <span class="telemetry-val" id="web-size-badge">~72,5 Mo transférés</span>
+            </div>
+            <div class="telemetry-cell">
+              <span class="telemetry-label">Plateformes</span>
+              <span class="telemetry-val">PC • Web • Android</span>
+            </div>
+            <div class="telemetry-cell">
+              <span class="telemetry-label">Serveur Relais Live</span>
+              <span class="telemetry-val" id="server-status-val">En ligne (WSS)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-card" id="circuits">
+          <div class="stage-media">
+            <img id="circuit-hero-img" src="assets/media/garage_3d.webp" alt="Showroom Garage 3D métallisé dans LUZOR" width="1280" height="720" />
+          </div>
+          <div class="stage-tabs" role="tablist" aria-label="Aperçus du jeu">
+            <button class="stage-tab" type="button" role="tab" aria-selected="true" data-track="garage_studio">
+              <span class="stage-tab-title">Garage 3D Studio</span>
+              <span class="stage-tab-meta">Peinture métallisée • Atelier 5 niveaux</span>
+            </button>
+            <button class="stage-tab" type="button" role="tab" aria-selected="false" data-track="douala_port">
+              <span class="stage-tab-title">Port de Douala</span>
+              <span class="stage-tab-meta">Cameroun • Voie rapide &amp; Quais</span>
+            </button>
+            <button class="stage-tab" type="button" role="tab" aria-selected="false" data-track="tokyo_neon">
+              <span class="stage-tab-title">Tokyo Néon</span>
+              <span class="stage-tab-meta">Asphalte humide • Nuit synthwave</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="modes">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Modes de course</h2>
+            <p class="section-desc">Du solo contre l’IA adaptative jusqu’aux salons multijoueurs privés par code d’invitation.</p>
+          </div>
+          <a class="btn btn-sm" href="/play/">Lancer une session</a>
+        </div>
+
+        <div class="modes-grid">
+          <div class="mode-list" role="tablist" aria-label="Modes de jeu LUZOR">
+            <button class="mode-item" type="button" aria-current="true" data-mode="solo">
+              <div class="mode-item-head">
+                <span class="mode-item-title">Carrière, Course Rapide &amp; Contre-la-Montre</span>
+                <span class="tag">SOLO / LOCAL</span>
+              </div>
+              <p class="section-desc">Progressez du rang Rookie au rang Champion, battez les chronos officiels et débloquez vos améliorations moteur, pneus et nitro.</p>
+            </button>
+            <button class="mode-item" type="button" aria-current="false" data-mode="split">
+              <div class="mode-item-head">
+                <span class="mode-item-title">Écran Scindé &amp; Multijoueur LAN</span>
+                <span class="tag">MANETTES</span>
+              </div>
+              <p class="section-desc">Branchez vos manettes Xbox/PlayStation ou partagez le clavier (J1/J2) avec testeur de touches intégré avant le départ.</p>
+            </button>
+            <button class="mode-item" type="button" aria-current="false" data-mode="online">
+              <div class="mode-item-head">
+                <span class="mode-item-title">Salons En Ligne &amp; Compétitions</span>
+                <span class="tag">WEB + PC</span>
+              </div>
+              <p class="section-desc">Rejoignez un salon public ou partagez un code privé entre amis sur le relais temps réel LUZOR.</p>
+            </button>
+          </div>
+
+          <div class="mode-preview">
+            <img id="mode-preview-img" src="assets/media/hero_modes.webp" alt="Aperçu du mode sélectionné dans LUZOR" loading="lazy" width="1280" height="720" />
+            <div class="mode-preview-body">
+              <h3 id="mode-preview-title" style="margin:0 0 6px;">Menus fluides pilotables à 100 % à la manette</h3>
+              <p id="mode-preview-copy" class="section-desc" style="margin:0;">Interface unifiée PC et navigateur avec qualité graphique adaptative (AUTO, LOW, MEDIUM, ULTRA).</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="garage">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Le Garage — 8 Véhicules</h2>
+            <p class="section-desc">Châssis agiles de Classe C et hypercars nerveuses de Classe B, personnalisables et améliorables sur 5 niveaux.</p>
+          </div>
+          <div class="filter-bar" role="group" aria-label="Filtrer par classe">
+            <button class="btn btn-sm filter-btn" type="button" aria-pressed="true" data-filter="ALL">Toutes (8)</button>
+            <button class="btn btn-sm filter-btn" type="button" aria-pressed="false" data-filter="C">Classe C</button>
+            <button class="btn btn-sm filter-btn" type="button" aria-pressed="false" data-filter="B">Classe B</button>
+          </div>
+        </div>
+
+        <div id="cars-grid" class="cars-grid"></div>
+      </div>
+    </section>
+
+    <section class="section" id="classement">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Classement &amp; Compte Pilote Unifié</h2>
+            <p class="section-desc">Votre progression et vos records sont synchronisés entre le navigateur, le client Windows et le portail.</p>
+          </div>
+        </div>
+
+        <div class="split-panel">
+          <div class="table-box">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pos</th>
+                  <th>Pilote</th>
+                  <th>Circuit</th>
+                  <th>Chrono</th>
+                  <th>Victoires</th>
+                </tr>
+              </thead>
+              <tbody id="leaderboard-body">
+                <tr>
+                  <td class="mono">01</td>
+                  <td>Nelsius_Pro <span class="tag">DÉMO</span></td>
+                  <td>Port de Douala</td>
+                  <td class="mono">01:42.18</td>
+                  <td class="mono">24</td>
+                </tr>
+                <tr>
+                  <td class="mono">02</td>
+                  <td>Wouri_Drift <span class="tag">DÉMO</span></td>
+                  <td>Tokyo Néon</td>
+                  <td class="mono">01:48.92</td>
+                  <td class="mono">19</td>
+                </tr>
+                <tr>
+                  <td class="mono">03</td>
+                  <td>Sahel_Apex <span class="tag">DÉMO</span></td>
+                  <td>Savane du Nord</td>
+                  <td class="mono">01:51.04</td>
+                  <td class="mono">15</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <aside class="account-card" id="download-pc">
+            <h3 style="margin:0;font-family:'Barlow Condensed',sans-serif;font-size:1.65rem;text-transform:uppercase;">Synchronisation PC &amp; Web</h3>
+            <p class="section-desc" style="margin:0;">
+              Inscrivez-vous une fois sur le site (vérification sécurisée par email <strong>Neutideus</strong>) puis connectez-vous directement dans <strong>LUZOR.exe</strong> ou sur le Web.
+            </p>
+            <div id="pilot-summary" style="font-size:0.9rem;color:var(--text-muted);">
+              Non connecté. Créez votre licence pilote pour sauvegarder vos statistiques en ligne.
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:auto;">
+              <button id="card-auth-btn" class="btn btn-primary" type="button">Connexion / Inscription</button>
+              <a class="btn" href="/play/">Lancer WebGL</a>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <span>&copy; 2026 NELSIUS STUDIO — LUZOR Racing Platform</span>
+      <div style="display:flex;gap:18px;">
+        <a href="#circuits">Circuits</a>
+        <a href="#garage">Garage</a>
+        <a href="admin.html">Panneau Admin</a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-title">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <h2 id="auth-title" style="margin:0;font-family:'Barlow Condensed',sans-serif;font-size:1.7rem;text-transform:uppercase;">Compte Pilote LUZOR</h2>
+      <button id="close-auth-btn" class="btn btn-sm" type="button" aria-label="Fermer">Fermer</button>
+    </div>
+
+    <div class="auth-tabs" role="tablist">
+      <button class="btn btn-sm auth-tab" type="button" data-auth-tab="login" aria-pressed="true">Connexion</button>
+      <button class="btn btn-sm auth-tab" type="button" data-auth-tab="register" aria-pressed="false">Inscription</button>
+      <button class="btn btn-sm auth-tab" type="button" data-auth-tab="reset" aria-pressed="false">Mot de passe</button>
+    </div>
+
+    <form id="auth-form">
+      <div class="field" id="field-username" style="display:none;">
+        <label for="auth-username">Pseudo pilote</label>
+        <input id="auth-username" type="text" maxlength="20" placeholder="Ex: Pilote_Douala" />
+      </div>
+      <div class="field">
+        <label for="auth-email">Adresse email</label>
+        <input id="auth-email" type="email" required placeholder="pilote@exemple.com" />
+      </div>
+      <div class="field" id="field-password">
+        <label for="auth-password">Mot de passe</label>
+        <input id="auth-password" type="password" minlength="6" placeholder="••••••••" />
+      </div>
+      <div class="field" id="field-code" style="display:none;">
+        <label for="auth-code">Code de vérification Neutideus (6 chiffres)</label>
+        <input id="auth-code" type="text" maxlength="8" placeholder="123456" />
+      </div>
+
+      <p id="auth-msg" class="form-msg" role="status" aria-live="polite"></p>
+
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button id="auth-submit-btn" class="btn btn-primary" type="submit">Se connecter</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

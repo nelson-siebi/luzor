@@ -5,7 +5,7 @@ const TrackDatabase = preload("res://scripts/data/track_database.gd")
 const CareerDatabase = preload("res://scripts/data/career_database.gd")
 const LuzorTheme = preload("res://scripts/ui/luzor_theme.gd")
 const HARBOR_HDRI := preload("res://assets/hdri/douala_harbor_2k.hdr")
-const MUSIC_LOOP := preload("res://assets/audio/music/race_loop_afro.wav")
+const MUSIC_LOOP := preload("res://assets/audio/music/race_loop_afro.ogg")
 const SFX_CLICK := preload("res://assets/audio/packs/ui_countdown/click_002.ogg")
 const SFX_CONFIRM := preload("res://assets/audio/packs/ui_countdown/confirmation_002.ogg")
 const LOGO_PATH := "res://assets/ui/luzor_logo.png"
@@ -246,6 +246,7 @@ var remap_help_lbl: Label
 var remap_live_test_lbl: Label
 var remap_target_mode: String = "P1" # "P1", "P2", "JOY"
 var waiting_remap_action: String = ""
+var remap_arm_msec: int = 0
 var remap_btns: Dictionary = {}
 var remap_mode_btns: Dictionary = {}
 var capture_frames: int = 0
@@ -273,6 +274,13 @@ var prof_name_status_lbl: Label
 var prof_stats_lbl: Label
 var prof_records_lbl: Label
 var prof_xp_bar: ProgressBar
+var prof_auth_status_lbl: Label
+var prof_auth_email_edit: LineEdit
+var prof_auth_pass_edit: LineEdit
+var prof_auth_login_btn: Button
+var prof_auth_sync_btn: Button
+var prof_auth_logout_btn: Button
+var prof_auth_form_box: VBoxContainer
 
 # Settings Page refs
 var music_val_lbl: Label
@@ -305,6 +313,11 @@ func _ready() -> void:
 	_spawn_showroom_car(preview_car_id)
 	_apply_showroom_sky_for_selected_track()
 	_connect_network_signals()
+	if AuthManager:
+		if not AuthManager.auth_state_changed.is_connected(_on_auth_state_changed):
+			AuthManager.auth_state_changed.connect(_on_auth_state_changed)
+		if not AuthManager.auth_error.is_connected(_on_auth_error):
+			AuthManager.auth_error.connect(_on_auth_error)
 	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	_switch_page(Page.HOME, false)
@@ -366,26 +379,35 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if not is_dragging:
-		var rot_spd := 0.20 if current_page == Page.HOME else (0.14 if current_page == Page.GARAGE else 0.08)
+		var rot_spd := 0.22 if current_page == Page.HOME else (0.15 if current_page == Page.GARAGE else 0.10)
 		cam_yaw += delta * rot_spd
 
+	# Diegetic Blur-style spatial camera angles per page + subtle handheld breathing sway!
 	var target_dist := 6.2
 	var target_h := 1.62
 	var look_x := 1.05
+	var look_y := 0.68
 	match current_page:
 		Page.HOME:
-			target_dist = 6.2; target_h = 1.58; look_x = 1.15
+			target_dist = 6.0; target_h = 1.52; look_x = 1.25; look_y = 0.66
 		Page.GARAGE:
-			target_dist = 5.3; target_h = 1.56; look_x = 0.45
-		Page.CAREER, Page.CIRCUITS, Page.RACE_SETUP, Page.LAN, Page.ONLINE, Page.PROFILE, Page.SETTINGS:
-			target_dist = 7.2; target_h = 2.10; look_x = 0.0
+			target_dist = 5.1; target_h = 1.42; look_x = 0.55; look_y = 0.62
+		Page.CAREER, Page.CIRCUITS:
+			target_dist = 6.9; target_h = 2.45; look_x = -0.35; look_y = 0.55
+		Page.RACE_SETUP, Page.LAN, Page.ONLINE:
+			target_dist = 5.8; target_h = 1.30; look_x = -0.25; look_y = 0.72
+		Page.PROFILE, Page.SETTINGS:
+			target_dist = 7.4; target_h = 2.05; look_x = 0.0; look_y = 0.70
 
-	cam_dist = lerpf(cam_dist, target_dist, minf(1.0, delta * 4.2))
-	cam_height = lerpf(cam_height, target_h, minf(1.0, delta * 4.2))
+	cam_dist = lerpf(cam_dist, target_dist, minf(1.0, delta * 3.8))
+	cam_height = lerpf(cam_height, target_h, minf(1.0, delta * 3.8))
 	if cam_pivot and camera:
+		var t_sec := Time.get_ticks_msec() * 0.001
+		var sway_x := sin(t_sec * 0.65) * 0.055
+		var sway_y := cos(t_sec * 0.48) * 0.035
 		cam_pivot.rotation.y = cam_yaw
-		camera.position = Vector3(0.0, cam_height, cam_dist)
-		camera.look_at(Vector3(look_x, 0.68, 0.0), Vector3.UP)
+		camera.position = Vector3(sway_x, cam_height + sway_y, cam_dist)
+		camera.look_at(Vector3(look_x, look_y, 0.0), Vector3.UP)
 
 	if capture_out_path != "":
 		capture_frames += 1
@@ -395,7 +417,7 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	# Policies & Warnings Screen: Accept on ANY key, gamepad button, or mouse click!
 	if waiting_policy_accept:
 		var accepted := false
@@ -415,8 +437,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 
-	# Active Key / Gamepad Remapping Capture!
+	# Active Key / Gamepad Remapping Capture BEFORE GUI consumes A/Enter/B/Arrows!
 	if waiting_remap_action != "":
+		if Time.get_ticks_msec() < remap_arm_msec:
+			return
+		if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_ESCAPE:
+			waiting_remap_action = ""
+			_refresh_remap_ui()
+			if remap_help_lbl:
+				remap_help_lbl.text = "Modification annulée."
+			get_viewport().set_input_as_handled()
+			return
 		if remap_target_mode == "JOY" and event is InputEventJoypadButton and event.pressed:
 			var b_idx := (event as InputEventJoypadButton).button_index
 			GameState.set_joy_binding(waiting_remap_action, b_idx)
@@ -429,25 +460,37 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		elif remap_target_mode != "JOY" and event is InputEventKey and event.pressed and not event.echo:
 			var kc := (event as InputEventKey).keycode
-			if kc != KEY_ESCAPE:
-				GameState.set_key_binding(waiting_remap_action, kc)
-				_play_ui_sfx(SFX_CONFIRM)
+			GameState.set_key_binding(waiting_remap_action, kc)
+			_play_ui_sfx(SFX_CONFIRM)
 			waiting_remap_action = ""
 			_refresh_remap_ui()
-			if remap_help_lbl and kc != KEY_ESCAPE:
+			if remap_help_lbl:
 				remap_help_lbl.text = "ENREGISTRÉ ! Touche clavier assignée : %s" % OS.get_keycode_string(kc)
 			get_viewport().set_input_as_handled()
 			return
 
-	# Live Gamepad Tester readout when Controls Subpanel is open!
-	if controls_subpanel and controls_subpanel.visible and remap_live_test_lbl:
+
+	# Live Keyboard & Gamepad Action Tester when Controls Subpanel is open!
+	if controls_subpanel and controls_subpanel.visible and remap_live_test_lbl and waiting_remap_action == "":
 		if event is InputEventJoypadButton and event.pressed:
 			var jb := event as InputEventJoypadButton
-			remap_live_test_lbl.text = "TEST EN DIRECT : Manette %d (%s)  •  Bouton pressé : %s" % [jb.device + 1, Input.get_joy_name(jb.device), _joy_btn_name(jb.button_index)]
+			var matched := _describe_matched_actions_for_joy_btn(jb.button_index)
+			remap_live_test_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+			remap_live_test_lbl.text = "TEST EN DIRECT : Manette %d (%s)  •  Bouton : %s  →  %s" % [jb.device + 1, Input.get_joy_name(jb.device), _joy_btn_name(jb.button_index), matched]
 		elif event is InputEventJoypadMotion:
 			var jm := event as InputEventJoypadMotion
 			if absf(jm.axis_value) > 0.35:
-				remap_live_test_lbl.text = "TEST EN DIRECT : Manette %d (%s)  •  Axe %d = %.2f" % [jm.device + 1, Input.get_joy_name(jm.device), jm.axis, jm.axis_value]
+				var axis_act := _describe_matched_action_for_joy_axis(jm.axis, jm.axis_value)
+				remap_live_test_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+				remap_live_test_lbl.text = "TEST EN DIRECT : Manette %d  •  %s (%.2f)  →  %s" % [jm.device + 1, _joy_axis_name(jm.axis, jm.axis_value), jm.axis_value, axis_act]
+		elif event is InputEventKey and event.pressed and not event.echo:
+			var ek := event as InputEventKey
+			var matched_k := _describe_matched_actions_for_key(ek.keycode)
+			remap_live_test_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+			remap_live_test_lbl.text = "TEST EN DIRECT : Touche [%s]  →  %s" % [OS.get_keycode_string(ek.keycode), matched_k]
+
+
+func _unhandled_input(event: InputEvent) -> void:
 
 	# Console-Grade Gamepad & Keyboard Menu Navigation (LB/RB/Q/E/PageUp/Down tabs, B/Esc smart back!)
 	if is_loading_race:
@@ -459,6 +502,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	var editing_text := (focus_owner is LineEdit)
+	# Auto-recover lost focus on any D-Pad / Arrow navigation so player is NEVER stuck on a menu!
+	if focus_owner == null and pages.has(current_page):
+		var nav_pressed: bool = (event is InputEventJoypadButton and event.pressed and (event as InputEventJoypadButton).button_index in [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_A]) or (event is InputEventKey and event.pressed and (event as InputEventKey).keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_TAB])
+		if nav_pressed:
+			_focus_first_button_in(pages[current_page])
+			get_viewport().set_input_as_handled()
+			return
 
 	var is_back: bool = (event is InputEventJoypadButton and event.pressed and (event as InputEventJoypadButton).button_index == JOY_BUTTON_B) or (event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_ESCAPE)
 	if is_back:
@@ -543,39 +593,63 @@ func _unhandled_input(event: InputEvent) -> void:
 func _build_3d_showroom() -> void:
 	var world_env := WorldEnvironment.new()
 	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
+	# Moody dark AAA motorsport studio backdrop while preserving HDRI sky reflections on car paint!
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.022, 0.028, 0.044)
 	var sky := Sky.new()
 	showroom_sky_mat = PanoramaSkyMaterial.new()
 	showroom_sky_mat.panorama = HARBOR_HDRI
-	showroom_sky_mat.energy_multiplier = 0.62
+	showroom_sky_mat.energy_multiplier = 0.72
 	sky.sky_material = showroom_sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.55
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.94
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.05
 	env.glow_enabled = true
-	env.glow_intensity = 0.36
-	env.glow_bloom = 0.08
+	env.glow_intensity = 0.45
+	env.glow_bloom = 0.12
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.025, 0.036, 0.058)
+	env.fog_density = 0.020
 	showroom_env = env
 	world_env.environment = env
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-28, -125, 0)
-	sun.light_color = Color(1.0, 0.92, 0.82)
-	sun.light_energy = 1.55
+	sun.rotation_degrees = Vector3(-34, -128, 0)
+	sun.light_color = Color(1.0, 0.94, 0.86)
+	sun.light_energy = 1.45
 	sun.shadow_enabled = true
 	showroom_sun = sun
 	add_child(sun)
 	GameState.apply_graphics_to_env(showroom_env, showroom_sun)
 
+	# Overhead Studio Hero SpotLight directly illuminating the car on the turntable!
+	var hero_spot := SpotLight3D.new()
+	hero_spot.position = Vector3(0.0, 6.0, 0.4)
+	hero_spot.rotation_degrees = Vector3(-86, 0, 0)
+	hero_spot.light_color = Color(0.92, 0.97, 1.0)
+	hero_spot.light_energy = 9.0
+	hero_spot.spot_range = 14.0
+	hero_spot.spot_angle = 44.0
+	hero_spot.spot_attenuation = 0.75
+	add_child(hero_spot)
+
 	var rim_l := OmniLight3D.new()
-	rim_l.position = Vector3(-4.0, 2.8, -3.5)
-	rim_l.light_color = Color(0.85, 0.94, 1.0)
-	rim_l.light_energy = 4.5
-	rim_l.omni_range = 16.0
+	rim_l.position = Vector3(-4.2, 2.6, -3.2)
+	rim_l.light_color = Color(0.0, 0.85, 1.0)
+	rim_l.light_energy = 5.5
+	rim_l.omni_range = 18.0
 	add_child(rim_l)
+
+	var warm_rim := OmniLight3D.new()
+	warm_rim.position = Vector3(4.5, 2.2, 3.4)
+	warm_rim.light_color = Color(1.0, 0.62, 0.22)
+	warm_rim.light_energy = 3.8
+	warm_rim.omni_range = 16.0
+	add_child(warm_rim)
 
 	var floor_m := MeshInstance3D.new()
 	var fp := PlaneMesh.new()
@@ -583,11 +657,51 @@ func _build_3d_showroom() -> void:
 	floor_m.mesh = fp
 	floor_m.position = Vector3(0, -0.18, 0)
 	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.04, 0.05, 0.07)
-	fmat.metallic = 0.55
-	fmat.roughness = 0.14
+	fmat.albedo_color = Color(0.03, 0.04, 0.06)
+	fmat.metallic = 0.68
+	fmat.roughness = 0.12
 	floor_m.material_override = fmat
 	add_child(floor_m)
+
+	# Architectural Underground Garage Backdrop (Dark Ribbed Arches + Overhead Cyan LED Light Bars!)
+	var arch_mat := StandardMaterial3D.new()
+	arch_mat.albedo_color = Color(0.055, 0.068, 0.095)
+	arch_mat.metallic = 0.65
+	arch_mat.roughness = 0.35
+	var led_mat := StandardMaterial3D.new()
+	led_mat.albedo_color = Color(0.0, 0.88, 1.0)
+	led_mat.emission_enabled = true
+	led_mat.emission = Color(0.0, 0.85, 1.0)
+	led_mat.emission_energy_multiplier = 2.6
+	for arch_i in range(6):
+		var ang := deg_to_rad(-110.0 + float(arch_i) * 44.0)
+		var pillar := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(0.75, 8.5, 1.2)
+		pillar.mesh = pm
+		pillar.position = Vector3(sin(ang) * 14.5, 4.0, cos(ang) * 14.5)
+		pillar.rotation.y = ang
+		pillar.material_override = arch_mat
+		add_child(pillar)
+
+		var strip := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.14, 5.2, 0.14)
+		strip.mesh = sm
+		strip.position = Vector3(sin(ang) * 13.7, 3.2, cos(ang) * 13.7)
+		strip.rotation.y = ang
+		strip.material_override = led_mat
+		add_child(strip)
+
+	# Overhead Studio Light Ceiling Bars (for crisp glossy car roof reflections!)
+	for bar_z in [-3.5, 0.0, 3.5]:
+		var ceil_bar := MeshInstance3D.new()
+		var cbm := BoxMesh.new()
+		cbm.size = Vector3(9.5, 0.12, 0.36)
+		ceil_bar.mesh = cbm
+		ceil_bar.position = Vector3(0.0, 6.2, bar_z)
+		ceil_bar.material_override = led_mat
+		add_child(ceil_bar)
 
 	turntable = Node3D.new()
 	add_child(turntable)
@@ -615,10 +729,38 @@ func _build_3d_showroom() -> void:
 	rim.mesh = tor
 	rim.position = Vector3(0, 0.01, 0)
 	var rmat := StandardMaterial3D.new()
-	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rmat.albedo_color = Color(0.88, 0.94, 0.92)
+	rmat.albedo_color = Color(0.0, 0.88, 1.0)
+	rmat.emission_enabled = true
+	rmat.emission = Color(0.0, 0.85, 1.0)
+	rmat.emission_energy_multiplier = 2.4
 	rim.material_override = rmat
 	turntable.add_child(rim)
+
+	# Subtle floating neon dust/sparks around the turntable for living AAA atmosphere!
+	var studio_fx := GPUParticles3D.new()
+	studio_fx.amount = 42
+	studio_fx.lifetime = 4.5
+	studio_fx.position = Vector3(0.0, 1.4, 0.0)
+	var spm := ParticleProcessMaterial.new()
+	spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	spm.emission_box_extents = Vector3(6.5, 2.2, 6.5)
+	spm.gravity = Vector3(0.0, 0.14, 0.0)
+	spm.initial_velocity_min = 0.08
+	spm.initial_velocity_max = 0.25
+	spm.scale_min = 0.025
+	spm.scale_max = 0.06
+	spm.color = Color(0.15, 0.90, 1.0, 0.65)
+	studio_fx.process_material = spm
+	var s_quad := QuadMesh.new()
+	s_quad.size = Vector2(0.08, 0.08)
+	var s_qmat := StandardMaterial3D.new()
+	s_qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	s_qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	s_qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	s_qmat.albedo_color = Color(0.2, 0.92, 1.0, 0.75)
+	s_quad.material = s_qmat
+	studio_fx.draw_pass_1 = s_quad
+	add_child(studio_fx)
 
 	cam_pivot = Node3D.new()
 	add_child(cam_pivot)
@@ -790,8 +932,8 @@ func _build_page_home() -> Control:
 	var hero := PanelContainer.new()
 	hero.anchor_top = 0.5; hero.anchor_bottom = 0.5
 	hero.offset_left = 48; hero.offset_right = 468
-	hero.offset_top = -238; hero.offset_bottom = 238
-	hero.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.48, 14, 24))
+	hero.offset_top = -224; hero.offset_bottom = 224
+	hero.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.54, 14, 22))
 	root.add_child(hero)
 
 	var v := VBoxContainer.new()
@@ -1501,7 +1643,7 @@ func _build_page_garage() -> Control:
 	spec_box.anchor_top = 0.0; spec_box.anchor_bottom = 1.0
 	spec_box.offset_left = -388; spec_box.offset_right = -36
 	spec_box.offset_top = 12; spec_box.offset_bottom = -112
-	spec_box.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.50, 14, 24))
+	spec_box.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.56, 14, 22))
 	root.add_child(spec_box)
 
 	var sv := VBoxContainer.new()
@@ -1549,13 +1691,20 @@ func _build_page_garage() -> Control:
 		garage_specs_box.add_child(row)
 		var lbl := Label.new()
 		lbl.text = sd[1]
-		lbl.custom_minimum_size = Vector2(110, 0)
+		lbl.custom_minimum_size = Vector2(104, 0)
 		lbl.add_theme_font_size_override("font_size", 11)
 		lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
 		row.add_child(lbl)
 		var bar := LuzorTheme.make_progress_bar(10.0)
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(bar)
+		var val_lbl := Label.new()
+		val_lbl.name = "val_" + sd[0]
+		val_lbl.custom_minimum_size = Vector2(36, 0)
+		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		val_lbl.add_theme_font_size_override("font_size", 11)
+		val_lbl.add_theme_color_override("font_color", Color.WHITE)
+		row.add_child(val_lbl)
 		stat_bars[sd[0]] = bar
 
 	# --- SUBMODE B: PAINT (Blur Re-Spray View with Keyboard/Gamepad Focus Rings!) ---
@@ -1739,6 +1888,77 @@ func _build_page_profile() -> Control:
 	prof_records_lbl.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
 	rv.add_child(prof_records_lbl)
 
+	rv.add_child(LuzorTheme.make_hairline())
+
+	var at := Label.new()
+	at.text = "COMPTE EN LIGNE LUZOR (WEB & PC)"
+	at.add_theme_font_size_override("font_size", 16)
+	at.add_theme_color_override("font_color", Color.WHITE)
+	rv.add_child(at)
+
+	prof_auth_status_lbl = Label.new()
+	prof_auth_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prof_auth_status_lbl.add_theme_font_size_override("font_size", 12)
+	prof_auth_status_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+	rv.add_child(prof_auth_status_lbl)
+
+	prof_auth_form_box = VBoxContainer.new()
+	prof_auth_form_box.add_theme_constant_override("separation", 8)
+	rv.add_child(prof_auth_form_box)
+
+	var a_st := LuzorTheme.make_glass_panel(false, 0.35, 8, 10)
+	var a_focus := LuzorTheme.make_glass_panel(true, 0.50, 8, 10)
+
+	prof_auth_email_edit = LineEdit.new()
+	prof_auth_email_edit.placeholder_text = "Email du compte LUZOR..."
+	prof_auth_email_edit.custom_minimum_size = Vector2(0, 34)
+	prof_auth_email_edit.add_theme_font_size_override("font_size", 12)
+	prof_auth_email_edit.add_theme_stylebox_override("normal", a_st)
+	prof_auth_email_edit.add_theme_stylebox_override("focus", a_focus)
+	prof_auth_form_box.add_child(prof_auth_email_edit)
+
+	prof_auth_pass_edit = LineEdit.new()
+	prof_auth_pass_edit.placeholder_text = "Mot de passe..."
+	prof_auth_pass_edit.secret = true
+	prof_auth_pass_edit.custom_minimum_size = Vector2(0, 34)
+	prof_auth_pass_edit.add_theme_font_size_override("font_size", 12)
+	prof_auth_pass_edit.add_theme_stylebox_override("normal", a_st)
+	prof_auth_pass_edit.add_theme_stylebox_override("focus", a_focus)
+	prof_auth_pass_edit.text_submitted.connect(func(_t): _on_auth_login_pressed())
+	prof_auth_form_box.add_child(prof_auth_pass_edit)
+
+	var a_btns := HBoxContainer.new()
+	a_btns.add_theme_constant_override("separation", 8)
+	prof_auth_form_box.add_child(a_btns)
+
+	prof_auth_login_btn = LuzorTheme.make_primary_cta("CONNEXION", Vector2(125, 34), 11)
+	prof_auth_login_btn.pressed.connect(_on_auth_login_pressed)
+	a_btns.add_child(prof_auth_login_btn)
+
+	var web_reg_btn := LuzorTheme.make_glass_button("S'INSCRIRE SUR LE WEB", Vector2(180, 34), 11)
+	web_reg_btn.pressed.connect(func(): OS.shell_open("https://luzor.izyboost.site/#classement"))
+	a_btns.add_child(web_reg_btn)
+
+	var sync_row := HBoxContainer.new()
+	sync_row.add_theme_constant_override("separation", 8)
+	rv.add_child(sync_row)
+
+	prof_auth_sync_btn = LuzorTheme.make_primary_cta("SYNCHRONISER", Vector2(140, 34), 11)
+	prof_auth_sync_btn.pressed.connect(func():
+		if AuthManager:
+			AuthManager.sync_profile()
+			if prof_auth_status_lbl:
+				prof_auth_status_lbl.text = "Synchronisation du profil en cours..."
+	)
+	sync_row.add_child(prof_auth_sync_btn)
+
+	prof_auth_logout_btn = LuzorTheme.make_glass_button("DÉCONNEXION", Vector2(130, 34), 11)
+	prof_auth_logout_btn.pressed.connect(func():
+		if AuthManager:
+			AuthManager.logout()
+	)
+	sync_row.add_child(prof_auth_logout_btn)
+
 	return root
 
 
@@ -1919,11 +2139,15 @@ func _build_page_settings() -> Control:
 		remap_btns[ad[0]] = kb
 
 	cv.add_child(LuzorTheme.make_hairline())
+	var tester_box := PanelContainer.new()
+	tester_box.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(true, 0.56, 10, 14))
+	cv.add_child(tester_box)
 	remap_live_test_lbl = Label.new()
-	remap_live_test_lbl.text = "TEST MANETTE EN DIRECT : Appuyez sur un bouton ou bougez un stick de votre manette pour vérifier qu'elle est reconnue."
-	remap_live_test_lbl.add_theme_font_size_override("font_size", 11)
-	remap_live_test_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
-	cv.add_child(remap_live_test_lbl)
+	remap_live_test_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	remap_live_test_lbl.text = "TEST EN DIRECT : Appuyez sur une touche clavier, un bouton de manette, une gâchette ou un stick pour voir immédiatement l'action LUZOR déclenchée."
+	remap_live_test_lbl.add_theme_font_size_override("font_size", 12)
+	remap_live_test_lbl.add_theme_color_override("font_color", LuzorTheme.COL_CYAN)
+	tester_box.add_child(remap_live_test_lbl)
 
 	return root
 
@@ -2033,15 +2257,20 @@ func _switch_page(page: Page, play_sound: bool = true) -> void:
 		ctrl.visible = (k == page)
 		if k == page and play_sound:
 			ctrl.modulate.a = 0.0
-			var tw := create_tween()
-			tw.tween_property(ctrl, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_CUBIC)
+			ctrl.offset_top = 114.0
+			var tw := create_tween().set_parallel(true)
+			tw.tween_property(ctrl, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+			tw.tween_property(ctrl, "offset_top", 98.0, 0.24).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 		else:
 			ctrl.modulate.a = 1.0
+			ctrl.offset_top = 98.0
 	for k in nav_tabs.keys():
 		var is_active: bool = (k == page) or (k == Page.RACE_SETUP and page == Page.CIRCUITS) or (k == Page.HOME and page == Page.ONLINE)
 		LuzorTheme.set_nav_tab_active(nav_tabs[k] as Button, is_active)
 
-	frosted_bg.visible = (page == Page.CAREER or page == Page.CIRCUITS or page == Page.RACE_SETUP or page == Page.LAN or page == Page.ONLINE or page == Page.PROFILE or page == Page.SETTINGS)
+	# Keep the live 3D studio & car visible behind EVERY screen (never hide behind an opaque black wall!)
+	if frosted_bg:
+		frosted_bg.visible = false
 
 	if page == Page.LAN:
 		if not NetworkManager.is_multiplayer_active():
@@ -2255,7 +2484,12 @@ func _refresh_garage_info() -> void:
 	for tk in garage_tab_btns.keys():
 		LuzorTheme.set_glass_button_active(garage_tab_btns[tk] as Button, tk == garage_submode)
 	for key in stat_bars.keys():
-		(stat_bars[key] as ProgressBar).value = float(spec.get(key, 5))
+		var bar_ctrl := stat_bars[key] as ProgressBar
+		var sval := float(spec.get(key, 5))
+		bar_ctrl.value = sval
+		var v_lbl := bar_ctrl.get_parent().get_node_or_null("val_" + str(key)) as Label
+		if v_lbl:
+			v_lbl.text = "%d/10" % int(round(sval))
 	for cid in car_strip_btns.keys():
 		LuzorTheme.set_glass_button_active(car_strip_btns[cid] as Button, cid == preview_car_id)
 
@@ -2300,6 +2534,56 @@ func _refresh_profile_page() -> void:
 		else:
 			lines.append("%s   —   Aucun record" % t["name"])
 	prof_records_lbl.text = "\n\n".join(lines)
+	_refresh_auth_profile_ui()
+
+
+func _refresh_auth_profile_ui() -> void:
+	if prof_auth_status_lbl == null:
+		return
+	var logged := (AuthManager != null and AuthManager.is_logged_in)
+	if prof_auth_form_box:
+		prof_auth_form_box.visible = not logged
+	if prof_auth_sync_btn:
+		prof_auth_sync_btn.visible = logged
+	if prof_auth_logout_btn:
+		prof_auth_logout_btn.visible = logged
+	if logged:
+		var u: Dictionary = AuthManager.current_user
+		prof_auth_status_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+		prof_auth_status_lbl.text = "Connecté : %s (%s) • Synchronisé Web & PC" % [str(u.get("username", GameState.player_name)), str(u.get("email", ""))]
+	else:
+		prof_auth_status_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+		prof_auth_status_lbl.text = "Mode Hors-Ligne. Connectez-vous pour synchroniser vos records, ou inscrivez-vous sur le Web (code Neutideus)."
+
+
+func _on_auth_login_pressed() -> void:
+	if AuthManager == null or prof_auth_email_edit == null or prof_auth_pass_edit == null:
+		return
+	var em := prof_auth_email_edit.text.strip_edges()
+	var pw := prof_auth_pass_edit.text
+	if em == "" or pw == "":
+		if prof_auth_status_lbl:
+			prof_auth_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.35))
+			prof_auth_status_lbl.text = "Veuillez saisir votre email et votre mot de passe."
+		return
+	_play_ui_sfx(SFX_CLICK)
+	if prof_auth_status_lbl:
+		prof_auth_status_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+		prof_auth_status_lbl.text = "Connexion au serveur LUZOR..."
+	AuthManager.login(em, pw)
+
+
+func _on_auth_state_changed(_logged: bool, _user: Dictionary) -> void:
+	if prof_name_edit:
+		prof_name_edit.text = GameState.player_name
+	_refresh_header()
+	_refresh_profile_page()
+
+
+func _on_auth_error(msg: String) -> void:
+	if prof_auth_status_lbl:
+		prof_auth_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.35))
+		prof_auth_status_lbl.text = "Erreur : %s" % msg
 
 
 func _refresh_settings_page() -> void:
@@ -2311,10 +2595,10 @@ func _refresh_settings_page() -> void:
 	sens_btn.text = "SENSIBILITÉ VOLANT : %s" % s_txt
 	fx_btn.text = "EFFETS VITESSE HUD : ACTIVÉS" if GameState.speed_fx_enabled else "EFFETS VITESSE HUD : DÉSACTIVÉS"
 	LuzorTheme.set_glass_button_active(fx_btn, GameState.speed_fx_enabled)
-	var q_txt := "BAS (PERF)" if GameState.graphics_quality == "LOW" else ("ÉLEVÉ (AgX+SSAO)" if GameState.graphics_quality == "HIGH" else "MOYEN (AgX)")
+	var q_txt := "AUTO (FPS)" if GameState.graphics_quality == "AUTO" else ("BAS (PERF)" if GameState.graphics_quality == "LOW" else ("ÉLEVÉ (AgX+SSAO)" if GameState.graphics_quality == "HIGH" else "MOYEN (AgX)"))
 	if qual_btn:
 		qual_btn.text = "QUALITÉ : %s" % q_txt
-		LuzorTheme.set_glass_button_active(qual_btn, GameState.graphics_quality == "HIGH")
+		LuzorTheme.set_glass_button_active(qual_btn, GameState.graphics_quality == "AUTO" or GameState.graphics_quality == "HIGH")
 	fs_btn.text = "AFFICHAGE : PLEIN ÉCRAN" if GameState.fullscreen else "AFFICHAGE : FENÊTRÉ"
 	LuzorTheme.set_glass_button_active(fs_btn, GameState.fullscreen)
 	_refresh_remap_ui()
@@ -2339,9 +2623,7 @@ func _apply_menu_music_for_track(t_spec: Dictionary) -> void:
 	if m_path != "" and ResourceLoader.exists(m_path):
 		var new_s := load(m_path) as AudioStream
 		if new_s and music_player.stream != new_s:
-			if new_s is AudioStreamWAV:
-				(new_s as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
-			music_player.stream = new_s
+			music_player.stream = AudioUtils.looped(new_s)
 			music_player.play()
 
 
@@ -2450,10 +2732,11 @@ func _on_buy_upgrade(part_key: String) -> void:
 func _on_cycle_quality() -> void:
 	_play_ui_sfx(SFX_CLICK)
 	match GameState.graphics_quality:
+		"AUTO": GameState.graphics_quality = "LOW"
 		"LOW": GameState.graphics_quality = "MEDIUM"
 		"MEDIUM": GameState.graphics_quality = "HIGH"
-		_: GameState.graphics_quality = "LOW"
-	GameState.apply_graphics_to_env(showroom_env, showroom_sun)
+		_: GameState.graphics_quality = "AUTO"
+	GameState.apply_graphics_to_env(showroom_env, showroom_sun, get_viewport())
 	GameState.save_profile()
 	_refresh_settings_page()
 
@@ -2497,8 +2780,12 @@ func _on_select_remap_mode(mode_id: String) -> void:
 
 func _on_start_remap(base_action: String) -> void:
 	if remap_target_mode == "JOY" and base_action in ["gas", "brake", "left", "right"]:
+		_play_ui_sfx(SFX_CLICK)
+		if remap_help_lbl:
+			remap_help_lbl.text = "Sur manette, les gâchettes (RT/LT) et le stick gauche sont automatiques. Modifiez Drift, Pouvoir, Tir arrière ou Nitro ci-dessous."
 		return
 	_play_ui_sfx(SFX_CLICK)
+	remap_arm_msec = Time.get_ticks_msec() + 160
 	waiting_remap_action = base_action if remap_target_mode == "JOY" else (("p1_" if remap_target_mode == "P1" else "p2_") + base_action)
 	_refresh_remap_ui()
 
@@ -2516,9 +2803,77 @@ func _joy_btn_name(btn_idx: int) -> String:
 		JOY_BUTTON_B: return "B / Rond"
 		JOY_BUTTON_X: return "X / Carré"
 		JOY_BUTTON_Y: return "Y / Triangle"
+		JOY_BUTTON_BACK: return "Select / Share"
+		JOY_BUTTON_GUIDE: return "Home / Guide"
+		JOY_BUTTON_START: return "Start / Options"
+		JOY_BUTTON_LEFT_STICK: return "L3 (Stick G)"
+		JOY_BUTTON_RIGHT_STICK: return "R3 (Stick D)"
 		JOY_BUTTON_LEFT_SHOULDER: return "LB / L1"
 		JOY_BUTTON_RIGHT_SHOULDER: return "RB / R1"
+		JOY_BUTTON_DPAD_UP: return "Croix Haut"
+		JOY_BUTTON_DPAD_DOWN: return "Croix Bas"
+		JOY_BUTTON_DPAD_LEFT: return "Croix Gauche"
+		JOY_BUTTON_DPAD_RIGHT: return "Croix Droite"
 	return "Bouton %d" % btn_idx
+
+
+func _joy_axis_name(axis_idx: int, val: float) -> String:
+	match axis_idx:
+		JOY_AXIS_TRIGGER_RIGHT: return "Gâchette RT / R2"
+		JOY_AXIS_TRIGGER_LEFT: return "Gâchette LT / L2"
+		JOY_AXIS_LEFT_X: return "Stick Gauche (Gauche)" if val < 0.0 else "Stick Gauche (Droite)"
+		JOY_AXIS_LEFT_Y: return "Stick Gauche (Haut)" if val < 0.0 else "Stick Gauche (Bas)"
+		JOY_AXIS_RIGHT_X: return "Stick Droit X"
+		JOY_AXIS_RIGHT_Y: return "Stick Droit Y"
+	return "Axe %d" % axis_idx
+
+
+func _describe_matched_actions_for_joy_btn(btn_idx: int) -> String:
+	var labels := {
+		"drift": "Drift / Frein à main",
+		"fire": "Utiliser pouvoir",
+		"rear_fire": "Tir arrière",
+		"boost": "Nitro",
+		"cycle": "Changer de slot",
+		"discard": "Jeter le pouvoir",
+	}
+	var hits: Array[String] = []
+	for act in labels.keys():
+		if GameState.get_joy_binding(act) == btn_idx:
+			hits.append(labels[act])
+	return "ACTION : " + " + ".join(hits) if hits.size() > 0 else "Aucune action assignée (cliquez une action ci-dessus pour l'assigner)"
+
+
+func _describe_matched_action_for_joy_axis(axis_idx: int, val: float) -> String:
+	if axis_idx == JOY_AXIS_TRIGGER_RIGHT and val > 0.08:
+		return "ACTION : Accélérer"
+	if axis_idx == JOY_AXIS_TRIGGER_LEFT and val > 0.08:
+		return "ACTION : Freiner / Reculer"
+	if axis_idx == JOY_AXIS_LEFT_X and absf(val) > 0.14:
+		return "ACTION : Tourner à gauche" if val < 0.0 else "ACTION : Tourner à droite"
+	return "Axe non mappé en course"
+
+
+func _describe_matched_actions_for_key(kc: Key) -> String:
+	var labels := {
+		"gas": "Accélérer",
+		"brake": "Freiner / Reculer",
+		"left": "Tourner à gauche",
+		"right": "Tourner à droite",
+		"drift": "Drift / Frein à main",
+		"fire": "Utiliser pouvoir",
+		"rear_fire": "Tir arrière",
+		"boost": "Nitro",
+		"cycle": "Changer de slot",
+		"discard": "Jeter le pouvoir",
+	}
+	var hits: Array[String] = []
+	for pfx in ["p1_", "p2_"]:
+		var who := "J1" if pfx == "p1_" else "J2"
+		for act in labels.keys():
+			if GameState.get_key_binding(pfx + act) == kc:
+				hits.append("%s: %s" % [who, labels[act]])
+	return "ACTION : " + " | ".join(hits) if hits.size() > 0 else "Aucune action P1/P2 assignée"
 
 
 func _on_cycle_custom_ai_count() -> void:
@@ -2577,11 +2932,16 @@ func _refresh_remap_ui() -> void:
 	for base_act in remap_btns.keys():
 		var b: Button = remap_btns[base_act]
 		if remap_target_mode == "JOY":
-			if base_act == "gas": b.text = "Gâchette RT / R2"
-			elif base_act == "brake": b.text = "Gâchette LT / L2"
-			elif base_act == "left" or base_act == "right": b.text = "Stick Gauche"
-			elif waiting_remap_action == base_act: b.text = "APPUYEZ BOUTON..."
-			else: b.text = _joy_btn_name(GameState.get_joy_binding(base_act))
+			if waiting_remap_action == base_act:
+				b.text = "APPUYEZ BOUTON..."
+			elif base_act == "gas":
+				b.text = ("RT + " + _joy_btn_name(int(GameState.joy_bindings["gas"]))) if GameState.joy_bindings.has("gas") else "RT / R2 (ou clic)"
+			elif base_act == "brake":
+				b.text = ("LT + " + _joy_btn_name(int(GameState.joy_bindings["brake"]))) if GameState.joy_bindings.has("brake") else "LT / L2 (ou clic)"
+			elif base_act == "left" or base_act == "right":
+				b.text = "Stick G / Croix"
+			else:
+				b.text = _joy_btn_name(GameState.get_joy_binding(base_act))
 			LuzorTheme.set_glass_button_active(b, waiting_remap_action == base_act)
 		else:
 			var full_key: String = ("p1_" if remap_target_mode == "P1" else "p2_") + str(base_act)
@@ -3133,9 +3493,31 @@ func _build_page_lan() -> Control:
 	b_bar.add_theme_constant_override("separation", 12)
 	lan_browser_view.add_child(b_bar)
 
-	var ref_b := LuzorTheme.make_glass_button("ACTUALISER LA RECHERCHE", Vector2(220, 44), 12)
+	var ref_b := LuzorTheme.make_glass_button("ACTUALISER", Vector2(145, 44), 12)
 	ref_b.pressed.connect(_on_lan_refresh_pressed)
 	b_bar.add_child(ref_b)
+
+	var ip_edit := LineEdit.new()
+	ip_edit.placeholder_text = "IP directe hôte (ex: 192.168.1.20)"
+	ip_edit.custom_minimum_size = Vector2(230, 44)
+	ip_edit.add_theme_font_size_override("font_size", 12)
+	ip_edit.add_theme_stylebox_override("normal", LuzorTheme.make_glass_panel(false, 0.42, 8, 10))
+	ip_edit.add_theme_stylebox_override("focus", LuzorTheme.make_glass_panel(true, 0.55, 8, 10))
+	b_bar.add_child(ip_edit)
+
+	var join_ip_b := LuzorTheme.make_glass_button("REJOINDRE IP", Vector2(145, 44), 12)
+	join_ip_b.pressed.connect(func():
+		var target_ip := ip_edit.text.strip_edges()
+		if target_ip == "":
+			if lan_status_lbl:
+				lan_status_lbl.text = "Entrez l'adresse IP affichée sur le PC hôte."
+			return
+		_play_ui_sfx(SFX_CONFIRM)
+		if lan_status_lbl:
+			lan_status_lbl.text = "Connexion directe à %s..." % target_ip
+		NetworkManager.join_lan_game(target_ip, NetworkManager.GAME_PORT)
+	)
+	b_bar.add_child(join_ip_b)
 
 	var sp_b := Control.new()
 	sp_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL

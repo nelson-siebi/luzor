@@ -381,17 +381,27 @@ static func _enhance_materials_and_wheels(
 			var mname := mat.resource_name.to_lower()
 
 			if "paint 1" in mname or "paint 2" in mname:
-				sm.albedo_texture = null
-				sm.normal_enabled = false
-				sm.albedo_color = paint_color
-				sm.metallic = 0.85
-				sm.metallic_texture = null
-				sm.roughness = 0.14
-				sm.roughness_texture = null
-				sm.clearcoat_enabled = true
-				sm.clearcoat = 1.0
-				sm.clearcoat_roughness = 0.04
-				m.set_surface_override_material(s_idx, sm)
+				var p_shader := load("res://assets/shaders/car_paint_aaa.gdshader") as Shader
+				if p_shader != null:
+					var sh_mat := ShaderMaterial.new()
+					sh_mat.shader = p_shader
+					sh_mat.set_shader_parameter("base_color", paint_color)
+					sh_mat.set_shader_parameter("fresnel_tint", paint_color.lightened(0.45))
+					sh_mat.set_shader_parameter("metallic_amount", 0.86)
+					sh_mat.set_shader_parameter("base_roughness", 0.13)
+					m.set_surface_override_material(s_idx, sh_mat)
+				else:
+					sm.albedo_texture = null
+					sm.normal_enabled = false
+					sm.albedo_color = paint_color
+					sm.metallic = 0.85
+					sm.metallic_texture = null
+					sm.roughness = 0.14
+					sm.roughness_texture = null
+					sm.clearcoat_enabled = true
+					sm.clearcoat = 1.0
+					sm.clearcoat_roughness = 0.04
+					m.set_surface_override_material(s_idx, sm)
 			elif "glass" in mname or "window" in mname:
 				sm.albedo_color = Color(0.05, 0.07, 0.10, 0.86)
 				sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

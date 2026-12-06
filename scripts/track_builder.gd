@@ -203,37 +203,48 @@ func _build_ribbon_road_and_walls() -> void:
 	var road_inst := MeshInstance3D.new()
 	road_inst.name = "HarborRoadMesh"
 	road_inst.mesh = road_mesh
-	var rmat := StandardMaterial3D.new()
 	var theme_str := str(track_spec.get("theme", "HARBOR"))
-	if theme_str == "NEON_CITY" and ResourceLoader.exists("res://assets/textures/pbr_2k/city_asphalt_diff.jpg"):
-		rmat.albedo_texture = load("res://assets/textures/pbr_2k/city_asphalt_diff.jpg")
-		rmat.normal_enabled = true
-		rmat.normal_texture = load("res://assets/textures/pbr_2k/city_asphalt_nor.jpg")
-		rmat.roughness_texture = load("res://assets/textures/pbr_2k/city_asphalt_rough.jpg")
-		rmat.roughness = 0.36
-		rmat.metallic = 0.16
-		rmat.metallic_specular = 0.72
-		rmat.albedo_color = Color(0.68, 0.72, 0.82)
-	elif theme_str == "SAVANNA" and ResourceLoader.exists("res://assets/textures/pbr_2k/savanna_dirt_diff.jpg"):
-		rmat.albedo_texture = load("res://assets/textures/pbr_2k/savanna_dirt_diff.jpg")
-		rmat.normal_enabled = true
-		rmat.normal_texture = load("res://assets/textures/pbr_2k/savanna_dirt_nor.jpg")
-		rmat.normal_scale = 0.45
-		rmat.roughness_texture = load("res://assets/textures/pbr_2k/savanna_dirt_rough.jpg")
-		rmat.roughness = 0.88
-		rmat.metallic = 0.0
-		rmat.albedo_color = Color(0.92, 0.64, 0.42)
+	var wet_shader := load("res://assets/shaders/road_wet_asphalt.gdshader") as Shader
+	if wet_shader != null and (theme_str == "NEON_CITY" or theme_str == "HARBOR"):
+		var wmat := ShaderMaterial.new()
+		wmat.shader = wet_shader
+		if theme_str == "NEON_CITY" and ResourceLoader.exists("res://assets/textures/pbr_2k/city_asphalt_diff.jpg"):
+			wmat.set_shader_parameter("albedo_tex", load("res://assets/textures/pbr_2k/city_asphalt_diff.jpg"))
+			wmat.set_shader_parameter("normal_tex", load("res://assets/textures/pbr_2k/city_asphalt_nor.jpg"))
+			wmat.set_shader_parameter("roughness_tex", load("res://assets/textures/pbr_2k/city_asphalt_rough.jpg"))
+			wmat.set_shader_parameter("road_tint", Color(0.68, 0.74, 0.86, 1.0))
+			wmat.set_shader_parameter("wetness", 0.72)
+			wmat.set_shader_parameter("base_roughness", 0.38)
+		else:
+			wmat.set_shader_parameter("albedo_tex", ROAD_DIFF)
+			wmat.set_shader_parameter("normal_tex", ROAD_NOR)
+			wmat.set_shader_parameter("roughness_tex", ROAD_ROUGH)
+			wmat.set_shader_parameter("road_tint", track_spec.get("road_tint", Color(0.68, 0.70, 0.74)))
+			wmat.set_shader_parameter("wetness", 0.34)
+			wmat.set_shader_parameter("base_roughness", 0.54)
+		road_inst.material_override = wmat
 	else:
-		rmat.albedo_texture = ROAD_DIFF
-		rmat.albedo_color = track_spec.get("road_tint", Color(0.68, 0.70, 0.74))
-		rmat.normal_enabled = true
-		rmat.normal_texture = ROAD_NOR
-		rmat.normal_scale = 0.26
-		rmat.roughness_texture = ROAD_ROUGH
-		rmat.roughness = 0.56
-		rmat.metallic = 0.06
-		rmat.metallic_specular = 0.48
-	road_inst.material_override = rmat
+		var rmat := StandardMaterial3D.new()
+		if theme_str == "SAVANNA" and ResourceLoader.exists("res://assets/textures/pbr_2k/savanna_dirt_diff.jpg"):
+			rmat.albedo_texture = load("res://assets/textures/pbr_2k/savanna_dirt_diff.jpg")
+			rmat.normal_enabled = true
+			rmat.normal_texture = load("res://assets/textures/pbr_2k/savanna_dirt_nor.jpg")
+			rmat.normal_scale = 0.45
+			rmat.roughness_texture = load("res://assets/textures/pbr_2k/savanna_dirt_rough.jpg")
+			rmat.roughness = 0.88
+			rmat.metallic = 0.0
+			rmat.albedo_color = Color(0.92, 0.64, 0.42)
+		else:
+			rmat.albedo_texture = ROAD_DIFF
+			rmat.albedo_color = track_spec.get("road_tint", Color(0.68, 0.70, 0.74))
+			rmat.normal_enabled = true
+			rmat.normal_texture = ROAD_NOR
+			rmat.normal_scale = 0.26
+			rmat.roughness_texture = ROAD_ROUGH
+			rmat.roughness = 0.56
+			rmat.metallic = 0.06
+			rmat.metallic_specular = 0.48
+		road_inst.material_override = rmat
 	add_child(road_inst)
 
 	var road_body := StaticBody3D.new()
@@ -904,9 +915,8 @@ func _build_savanna_mesas() -> void:
 		add_child(m)
 
 
-	# Scatter real photoscanned 3D boulders & Jacaranda trees along Savanna!
+	# Scatter lightweight procedural acacia trees & optimized boulders (avoids 198MB photoscan stutter on Savanna!)
 	var boulder_scene: PackedScene = load("res://assets/environment/props/boulder_01/boulder_01.gltf") if ResourceLoader.exists("res://assets/environment/props/boulder_01/boulder_01.gltf") else null
-	var tree_scene: PackedScene = load("res://assets/environment/props/jacaranda_tree/jacaranda_tree.gltf") if ResourceLoader.exists("res://assets/environment/props/jacaranda_tree/jacaranda_tree.gltf") else null
 	for j in range(28):
 		var d2 := float(j) * (length / 28.0)
 		var xf2 := path.curve.sample_baked_with_rotation(d2)
@@ -916,20 +926,12 @@ func _build_savanna_mesas() -> void:
 		if p2.distance_to(path.curve.get_closest_point(p2)) < track_width * 0.65:
 			continue
 		if j % 2 == 0:
-			if tree_scene:
-				var tr: Node3D = tree_scene.instantiate()
-				tr.position = Vector3(p2.x, -0.1, p2.z)
-				tr.rotation.y = rng.randf_range(0, TAU)
-				var sc := rng.randf_range(1.1, 1.8)
-				tr.scale = Vector3.ONE * sc
-				add_child(tr)
-			else:
-				_spawn_procedural_savanna_tree(Vector3(p2.x, 0.0, p2.z), rng.randf_range(0.95, 1.45), rng.randf_range(0, TAU))
-		elif boulder_scene:
+			_spawn_procedural_savanna_tree(Vector3(p2.x, 0.0, p2.z), rng.randf_range(1.05, 1.55), rng.randf_range(0, TAU))
+		elif boulder_scene and j % 4 == 1:
 			var br: Node3D = boulder_scene.instantiate()
 			br.position = Vector3(p2.x, -0.1, p2.z)
 			br.rotation.y = rng.randf_range(0, TAU)
-			var sc := rng.randf_range(1.6, 3.8)
+			var sc := rng.randf_range(1.6, 3.2)
 			br.scale = Vector3.ONE * sc
 			add_child(br)
 

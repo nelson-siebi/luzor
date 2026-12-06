@@ -24,6 +24,17 @@ boot_splash/use_filter=true
 
 GameState="*res://scripts/core/game_state.gd"
 NetworkManager="*res://scripts/net/network_manager.gd"
+ContentManager="*res://scripts/core/content_manager.gd"
+AdaptiveQualityManager="*res://scripts/core/adaptive_quality_manager.gd"
+ApiClient="*res://scripts/net/api_client.gd"
+AuthManager="*res://scripts/net/auth_manager.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [physics]
 

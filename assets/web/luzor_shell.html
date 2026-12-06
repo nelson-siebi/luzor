@@ -3,62 +3,95 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-	<title>LUZOR — Nelsius Studio</title>
+	<title>LUZOR — Chargement | Nelsius Studio</title>
 	<style>
 		* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
 		html, body {
 			width: 100%; height: 100%; overflow: hidden;
-			background: #05070b; color: #f4f7fb;
+			background: #05070c; color: #eef2f8;
 			font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
 			touch-action: none;
 		}
 		#canvas { display: block; width: 100%; height: 100%; outline: none; }
 		#luzor-loader {
 			position: fixed; inset: 0; z-index: 20;
-			display: flex; align-items: center; justify-content: center;
-			background: radial-gradient(circle at 50% 35%, rgba(34, 230, 74, 0.12), transparent 55%),
-			            linear-gradient(180deg, #070a10 0%, #030407 100%);
-			transition: opacity 0.45s ease;
+			display: flex; flex-direction: column; justify-content: flex-end;
+			background: #05070c;
+			transition: opacity 0.6s ease;
 		}
 		#luzor-loader.fade-out { opacity: 0; pointer-events: none; }
-		.card {
-			width: min(560px, 90vw);
-			padding: 34px 32px;
-			border-radius: 16px;
-			background: rgba(14, 18, 26, 0.78);
-			border: 1px solid rgba(255, 255, 255, 0.12);
-			box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
-			backdrop-filter: blur(18px);
+		.bg-slides { position: absolute; inset: 0; overflow: hidden; }
+		.bg-slide {
+			position: absolute; inset: -4%;
+			background-size: cover; background-position: center;
+			opacity: 0; transform: scale(1.06);
+			transition: opacity 1.3s ease, transform 7s ease-out;
+			filter: brightness(0.52) saturate(1.12);
 		}
-		.kicker {
-			font-size: 11px; font-weight: 700; letter-spacing: 0.24em;
-			color: #22e64a; text-transform: uppercase; margin-bottom: 10px;
+		.bg-slide.active { opacity: 1; transform: scale(1.0); }
+		.bg-scrim {
+			position: absolute; inset: 0;
+			background: linear-gradient(180deg, rgba(5,7,12,0.38) 0%, rgba(5,7,12,0.18) 40%, rgba(5,7,12,0.92) 86%, #05070c 100%);
 		}
-		.brand-row { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
-		.brand-row img { width: 54px; height: 54px; object-fit: contain; border-radius: 10px; }
-		.title { font-size: 32px; font-weight: 800; letter-spacing: 0.12em; color: #ffffff; }
-		.sub { font-size: 12px; color: #96a2b4; margin-top: 2px; }
+		.top-hud {
+			position: absolute; top: 24px; left: 28px; right: 28px; z-index: 3;
+			display: flex; justify-content: space-between; align-items: center; gap: 14px;
+		}
+		.brand { display: flex; align-items: center; gap: 14px; }
+		.brand img {
+			width: 48px; height: 48px; border-radius: 10px; padding: 4px;
+			background: rgba(10,14,22,0.75); border: 1px solid rgba(0,212,255,0.45);
+		}
+		.brand-name { font-size: 24px; font-weight: 800; letter-spacing: 0.14em; line-height: 1.05; }
+		.brand-sub { font-size: 11px; letter-spacing: 0.18em; color: #00d4ff; text-transform: uppercase; }
+		.audio-btn {
+			padding: 9px 14px; border-radius: 8px; cursor: pointer;
+			background: rgba(10,14,22,0.78); border: 1px solid rgba(255,255,255,0.2);
+			color: #eef2f8; font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+		}
+		.audio-btn.on { border-color: #22e64a; color: #22e64a; }
+		.bottom-dock {
+			position: relative; z-index: 3;
+			width: min(980px, calc(100% - 48px));
+			margin: 0 auto 30px;
+			padding: 22px 26px;
+			border-radius: 14px;
+			background: rgba(8, 12, 20, 0.84);
+			border: 1px solid rgba(255, 255, 255, 0.13);
+			backdrop-filter: blur(14px);
+			box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+		}
+		.stage-row {
+			display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+			margin-bottom: 10px;
+		}
+		.stage-title { font-size: 14px; font-weight: 700; color: #ffffff; }
+		.stage-meta { font-size: 13px; font-weight: 700; color: #00d4ff; font-variant-numeric: tabular-nums; }
 		.bar-wrap {
 			width: 100%; height: 8px; border-radius: 99px;
-			background: rgba(255, 255, 255, 0.10); overflow: hidden; margin: 14px 0 10px;
+			background: rgba(255, 255, 255, 0.10); overflow: hidden; margin-bottom: 14px;
 		}
 		.bar-fill {
-			width: 4%; height: 100%; border-radius: 99px;
-			background: linear-gradient(90deg, #18c93c, #64ff88);
-			transition: width 0.18s ease-out;
+			width: 5%; height: 100%; border-radius: 99px;
+			background: linear-gradient(90deg, #00d4ff, #22e64a);
+			transition: width 0.2s ease-out;
 		}
-		.status-row {
-			display: flex; justify-content: space-between; align-items: center;
-			font-size: 12px; color: #c7d0de; margin-bottom: 16px;
+		.steps {
+			display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+			margin-bottom: 14px;
 		}
-		.tip {
-			padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08);
-			font-size: 12px; color: #8c98ab; line-height: 1.45;
+		.step {
+			font-size: 11px; color: #7e8ba0; padding: 6px 8px; border-radius: 6px;
+			background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
 		}
-		#err-box {
-			display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px;
-			background: rgba(255, 65, 65, 0.15); border: 1px solid rgba(255, 85, 85, 0.45);
-			color: #ff9c9c; font-size: 12px;
+		.step.active { color: #ffffff; border-color: rgba(0,212,255,0.5); background: rgba(0,212,255,0.10); }
+		.step.done { color: #22e64a; border-color: rgba(34,230,74,0.35); }
+		.tip-line { font-size: 12.5px; color: #b7c3d6; line-height: 1.45; }
+		.tip-line strong { color: #ffb703; }
+		#err-box { display: none; margin-top: 12px; color: #ff6b76; font-size: 13px; font-weight: 600; }
+		@media (max-width: 720px) {
+			.steps { grid-template-columns: repeat(2, 1fr); }
+			.bottom-dock { padding: 16px 18px; margin-bottom: 18px; }
 		}
 	</style>
 	$GODOT_HEAD_INCLUDE
@@ -67,21 +100,38 @@
 	<canvas id="canvas"></canvas>
 
 	<div id="luzor-loader">
-		<div class="card">
-			<div class="kicker">NELSIUS STUDIO</div>
-			<div class="brand-row">
+		<div class="bg-slides" id="bg-slides">
+			<div class="bg-slide active" style="background-image:url('/assets/media/start_grid.webp')"></div>
+			<div class="bg-slide" style="background-image:url('/assets/media/garage_3d.webp')"></div>
+			<div class="bg-slide" style="background-image:url('/assets/media/circuit_preview.webp')"></div>
+			<div class="bg-slide" style="background-image:url('/assets/media/hero_modes.webp')"></div>
+		</div>
+		<div class="bg-scrim"></div>
+
+		<div class="top-hud">
+			<div class="brand">
 				<img src="index.icon.png" alt="LUZOR">
 				<div>
-					<div class="title">LUZOR</div>
-					<div class="sub">Arcade Combat Racing • PC, Web &amp; Mobile</div>
+					<div class="brand-name">LUZOR</div>
+					<div class="brand-sub">Nelsius Studio • Arcade Combat Racing</div>
 				</div>
 			</div>
-			<div class="bar-wrap"><div class="bar-fill" id="bar-fill"></div></div>
-			<div class="status-row">
-				<span id="status-txt">Initialisation du moteur 3D...</span>
-				<span id="pct-txt">0%</span>
+			<button id="audio-toggle" class="audio-btn" type="button">Son d'ambiance : OFF</button>
+		</div>
+
+		<div class="bottom-dock">
+			<div class="stage-row">
+				<div class="stage-title" id="status-text">Initialisation du moteur WebGL...</div>
+				<div class="stage-meta" id="pct-text">0 %</div>
 			</div>
-			<div class="tip" id="tip-txt">ASTUCE : Appuyez sur V (ou B Manette) pour parer une orbe en tir arrière.</div>
+			<div class="bar-wrap"><div class="bar-fill" id="bar-fill"></div></div>
+			<div class="steps">
+				<div class="step active" id="st-1">1. Moteur WebGL</div>
+				<div class="step" id="st-2">2. Circuits &amp; Voitures</div>
+				<div class="step" id="st-3">3. Shaders &amp; Audio</div>
+				<div class="step" id="st-4">4. Paddock LUZOR</div>
+			</div>
+			<div class="tip-line" id="tip-text"><strong>ASTUCE MANETTE :</strong> X / Carré tire le pouvoir devant, B / Rond tire vers l'arrière, Y / Triangle déclenche la Nitro.</div>
 			<div id="err-box"></div>
 		</div>
 	</div>
@@ -89,50 +139,97 @@
 	<script src="$GODOT_URL"></script>
 	<script>
 		(function () {
+			const slides = Array.from(document.querySelectorAll('.bg-slide'));
+			let slideIdx = 0;
+			setInterval(() => {
+				slides[slideIdx].classList.remove('active');
+				slideIdx = (slideIdx + 1) % slides.length;
+				slides[slideIdx].classList.add('active');
+			}, 4800);
+
 			const tips = [
-				"ASTUCE : Appuyez sur V (ou B Manette) pour parer une orbe en tir arrière.",
-				"ASTUCE : Maintenez ESPACE (ou A Manette) en virage pour déraper et charger votre Nitro.",
-				"ASTUCE : Le mode En Ligne relie PC Windows, Navigateur Web et Mobile dans le même salon.",
-				"ASTUCE : Le Bouclier vous protège des ondes de choc et des mines pendant 5 secondes."
+				"<strong>ASTUCE MANETTE :</strong> X / Carré tire le pouvoir devant, B / Rond tire vers l'arrière, Y / Triangle déclenche la Nitro.",
+				"<strong>PORT DE DOUALA :</strong> Empruntez la voie rapide Ndokoti ou la voie bonus des quais pour doubler le peloton.",
+				"<strong>DRIFT & NITRO :</strong> Enchaînez les dérapages contrôlés (A / Croix ou Espace) pour charger votre jauge Nitro.",
+				"<strong>QUALITÉ ADAPTATIVE :</strong> Choisissez ÉLEVÉE ou AUTO dans Paramètres selon votre PC, mobile ou connexion."
 			];
 			let tipIdx = 0;
-			const tipEl = document.getElementById("tip-txt");
-			const tipTimer = setInterval(() => {
+			const tipEl = document.getElementById('tip-text');
+			setInterval(() => {
 				tipIdx = (tipIdx + 1) % tips.length;
-				if (tipEl) tipEl.textContent = tips[tipIdx];
-			}, 3200);
+				tipEl.innerHTML = tips[tipIdx];
+			}, 5200);
 
-			const bar = document.getElementById("bar-fill");
-			const statusTxt = document.getElementById("status-txt");
-			const pctTxt = document.getElementById("pct-txt");
-			const loader = document.getElementById("luzor-loader");
-			const errBox = document.getElementById("err-box");
+			// Optional WebAudio synth loading ambience (user-activated, zero external file weight!)
+			let audioCtx = null, osc1 = null, osc2 = null, gain = null, audioOn = false;
+			const audioBtn = document.getElementById('audio-toggle');
+			function stopAmbience() {
+				if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+				audioOn = false;
+				audioBtn.textContent = "Son d'ambiance : OFF";
+				audioBtn.classList.remove('on');
+			}
+			audioBtn.addEventListener('click', () => {
+				if (audioOn) { stopAmbience(); return; }
+				try {
+					audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+					gain = audioCtx.createGain();
+					gain.gain.value = 0.06;
+					gain.connect(audioCtx.destination);
+					osc1 = audioCtx.createOscillator();
+					osc2 = audioCtx.createOscillator();
+					osc1.type = 'sawtooth'; osc1.frequency.value = 55;
+					osc2.type = 'triangle'; osc2.frequency.value = 110.5;
+					const filter = audioCtx.createBiquadFilter();
+					filter.type = 'lowpass'; filter.frequency.value = 320;
+					osc1.connect(filter); osc2.connect(filter); filter.connect(gain);
+					osc1.start(); osc2.start();
+					audioOn = true;
+					audioBtn.textContent = "Son d'ambiance : ON";
+					audioBtn.classList.add('on');
+				} catch (e) {}
+			});
+
+			const bar = document.getElementById('bar-fill');
+			const pctEl = document.getElementById('pct-text');
+			const stEl = document.getElementById('status-text');
+			const errBox = document.getElementById('err-box');
+			const stepEls = [1,2,3,4].map(n => document.getElementById('st-' + n));
+
+			function setStep(idx) {
+				stepEls.forEach((el, i) => {
+					el.classList.toggle('done', i < idx);
+					el.classList.toggle('active', i === idx);
+				});
+			}
 
 			const engine = new Engine($GODOT_CONFIG);
 			engine.startGame({
 				onProgress: function (current, total) {
 					if (total > 0) {
-						const pct = Math.min(100, Math.round((current / total) * 100));
-						const curMb = (current / 1048576).toFixed(1);
-						const totMb = (total / 1048576).toFixed(1);
-						bar.style.width = pct + "%";
-						pctTxt.textContent = pct + "%";
-						statusTxt.textContent = "Téléchargement du circuit... (" + curMb + " / " + totMb + " Mo)";
-					} else {
-						statusTxt.textContent = "Démarrage de LUZOR...";
+						const pct = Math.min(99, Math.round((current / total) * 100));
+						const mbCur = (current / 1048576).toFixed(1);
+						const mbTot = (total / 1048576).toFixed(1);
+						bar.style.width = Math.max(5, pct) + '%';
+						pctEl.textContent = pct + ' % (' + mbCur + ' / ' + mbTot + ' Mo)';
+						if (pct < 25) { setStep(0); stEl.textContent = 'Téléchargement du moteur WebGL...'; }
+						else if (pct < 85) { setStep(1); stEl.textContent = 'Chargement des circuits & véhicules...'; }
+						else { setStep(2); stEl.textContent = 'Compilation des shaders & audio...'; }
 					}
 				}
 			}).then(() => {
-				clearInterval(tipTimer);
-				bar.style.width = "100%";
-				pctTxt.textContent = "100%";
-				statusTxt.textContent = "Prêt !";
-				loader.classList.add("fade-out");
-				setTimeout(() => loader.remove(), 500);
+				setStep(3);
+				bar.style.width = '100%';
+				pctEl.textContent = '100 %';
+				stEl.textContent = 'Bienvenue dans le Paddock LUZOR !';
+				stopAmbience();
+				const loader = document.getElementById('luzor-loader');
+				loader.classList.add('fade-out');
+				setTimeout(() => loader.remove(), 650);
 			}).catch((err) => {
-				clearInterval(tipTimer);
-				errBox.style.display = "block";
-				errBox.textContent = "Erreur de chargement : " + (err && err.message ? err.message : err);
+				stopAmbience();
+				errBox.style.display = 'block';
+				errBox.textContent = 'Erreur de lancement WebGL : ' + (err && err.message ? err.message : err);
 			});
 		})();
 	</script>

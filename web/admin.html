@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LUZOR Admin — Studio Control Center</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="index.html">
+        <span>LUZOR <span class="brand-sub">SUPER-ADMIN RBAC</span></span>
+      </a>
+      <div class="topbar-actions">
+        <a class="btn btn-sm" href="index.html">Retour Portail</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap section" style="border-bottom:0;">
+    <div class="section-head">
+      <div>
+        <h1 class="section-title">Console d’Administration</h1>
+        <p class="section-desc">Gestion dynamique des clés Neutideus / NelsiusPay, manifestes de packs, annonces in-game et campagnes email.</p>
+      </div>
+      <span id="admin-auth-badge" class="tag">NON AUTHENTIFIÉ</span>
+    </div>
+
+    <div id="admin-login-box" class="account-card" style="max-width:460px;margin-bottom:28px;">
+      <h2 style="margin:0;font-family:'Barlow Condensed',sans-serif;font-size:1.5rem;text-transform:uppercase;">Connexion Administrateur</h2>
+      <form id="admin-login-form">
+        <div class="field">
+          <label for="adm-email">Email Admin</label>
+          <input id="adm-email" type="email" required placeholder="admin@nelsiustudio.com" />
+        </div>
+        <div class="field">
+          <label for="adm-pass">Mot de passe</label>
+          <input id="adm-pass" type="password" required />
+        </div>
+        <p id="adm-login-msg" class="form-msg"></p>
+        <button class="btn btn-primary" type="submit">Déverrouiller le panneau</button>
+      </form>
+    </div>
+
+    <div id="admin-panels" style="display:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px;">
+      <section class="account-card">
+        <h2 style="margin:0;font-family:'Barlow Condensed',sans-serif;font-size:1.4rem;text-transform:uppercase;">Configuration Dynamique &amp; API</h2>
+        <div class="field"><label for="cfg-announcement">Annonce In-Game (Menu Principal Godot)</label><input id="cfg-announcement" type="text" placeholder="Tournoi Douala Harbor ce week-end !" /></div>
+        <div class="field"><label for="cfg-neutideus-key">Clé API Neutideus (chiffrée en BDD)</label><input id="cfg-neutideus-key" type="password" placeholder="ntd_live_..." /></div>
+        <div class="field"><label for="cfg-nelpay-pub">Clé Publique NelsiusPay</label><input id="cfg-nelpay-pub" type="text" placeholder="np_pub_..." /></div>
+        <div class="field"><label for="cfg-commission">Commission plateforme (%)</label><input id="cfg-commission" type="number" min="0" max="30" value="5" /></div>
+        <button id="save-cfg-btn" class="btn btn-primary" type="button">Enregistrer la config</button>
+        <p id="cfg-msg" class="form-msg"></p>
+      </section>
+
+      <section class="account-card">
+        <h2 style="margin:0;font-family:'Barlow Condensed',sans-serif;font-size:1.4rem;text-transform:uppercase;">Studio Campagnes Email (Neutideus)</h2>
+        <div class="field"><label for="camp-subject">Sujet de la campagne</label><input id="camp-subject" type="text" placeholder="Nouveau circuit disponible sur LUZOR" /></div>
+        <div class="field"><label for="camp-body">Message HTML / Texte</label><textarea id="camp-body" rows="4" placeholder="Bonjour pilote..."></textarea></div>
+        <button id="send-camp-btn" class="btn btn-amber" type="button">Tester &amp; Mettre en file d'attente</button>
+        <p id="camp-msg" class="form-msg"></p>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const API = window.LUZOR_API_BASE || "/api";
+    let adminToken = localStorage.getItem("luzor_token") || "";
+    const badge = document.getElementById("admin-auth-badge");
+    const panels = document.getElementById("admin-panels");
+    if (adminToken) {
+      badge.textContent = "JETON ACTIF";
+      panels.style.display = "grid";
+    } else {
+      panels.style.display = "none";
+    }
+
+    document.getElementById("admin-login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById("adm-login-msg");
+      try {
+        const res = await fetch(`${API}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: document.getElementById("adm-email").value.trim(),
+            password: document.getElementById("adm-pass").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Accès refusé");
+        adminToken = data.access_token;
+        localStorage.setItem("luzor_token", adminToken);
+        badge.textContent = "CONNECTÉ";
+        panels.style.display = "grid";
+        msg.className = "form-msg ok";
+        msg.textContent = "Session admin ouverte.";
+      } catch (err) {
+        msg.className = "form-msg err";
+        msg.textContent = err.message;
+      }
+    });
+
+    document.getElementById("save-cfg-btn").addEventListener("click", async () => {
+      const msg = document.getElementById("cfg-msg");
+      try {
+        const res = await fetch(`${API}/admin/config`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            announcement: document.getElementById("cfg-announcement").value,
+            neutideus_api_key: document.getElementById("cfg-neutideus-key").value,
+            nelsiupay_public_key: document.getElementById("cfg-nelpay-pub").value,
+            commission_pct: Number(document.getElementById("cfg-commission").value || 5),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Erreur sauvegarde");
+        msg.className = "form-msg ok";
+        msg.textContent = data.message || "Configuration enregistrée.";
+      } catch (err) {
+        msg.className = "form-msg err";
+        msg.textContent = err.message;
+      }
+    });
+
+    document.getElementById("send-camp-btn").addEventListener("click", async () => {
+      const msg = document.getElementById("camp-msg");
+      try {
+        const res = await fetch(`${API}/admin/campaigns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({
+            subject: document.getElementById("camp-subject").value,
+            body: document.getElementById("camp-body").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Erreur campagne");
+        msg.className = "form-msg ok";
+        msg.textContent = data.message || "Campagne mise en file d'attente.";
+      } catch (err) {
+        msg.className = "form-msg err";
+        msg.textContent = err.message;
+      }
+    });
+  </script>
+</body>
+</html>
