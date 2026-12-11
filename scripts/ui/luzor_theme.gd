@@ -1,15 +1,16 @@
 extends RefCounted
 class_name LuzorTheme
 
-# Impeccable AAA Smoked-Glassmorphism UI System for LUZOR (Nelsius Studio)
-# Pure monochrome frosted glass + crisp white typography + single LUZOR electric-green accent (#22E64A)
-const COL_TEXT := Color(0.96, 0.97, 0.99)
-const COL_MUTED := Color(0.64, 0.70, 0.78)
-const COL_SUBTLE := Color(0.45, 0.51, 0.60)
-const COL_ACCENT := Color(0.14, 0.90, 0.30) # LUZOR Electric Green
-const COL_CYAN := Color(0.0, 0.83, 1.0) # Telemetry Cyan Accent
-const COL_GLASS_BG := Color(0.04, 0.055, 0.085, 0.74)
-const COL_GLASS_BORDER := Color(0.75, 0.88, 1.0, 0.16)
+# LUZOR Official Racing Cinematic Theme (Night / Graphite / Electric / Silver / Steel)
+const COL_NIGHT := Color(0.031, 0.039, 0.055)    # #080A0E
+const COL_GRAPHITE := Color(0.078, 0.094, 0.125) # #141820
+const COL_TEXT := Color(0.949, 0.961, 0.973)     # #F2F5F8 (Silver)
+const COL_MUTED := Color(0.553, 0.600, 0.682)    # #8D99AE (Steel)
+const COL_SUBTLE := Color(0.40, 0.45, 0.53)
+const COL_ACCENT := Color(0.133, 0.902, 0.290)   # #22E64A (Electric — CTAs, active & perf only)
+const COL_CYAN := COL_ACCENT                     # Backwards-compat alias unified to Electric
+const COL_GLASS_BG := Color(0.078, 0.094, 0.125, 0.72)
+const COL_GLASS_BORDER := Color(0.553, 0.600, 0.682, 0.22)
 
 
 static func make_frosted_backdrop() -> ColorRect:
@@ -38,18 +39,18 @@ void fragment() {
 	return rect
 
 
-static func make_glass_panel(highlighted: bool = false, bg_alpha: float = 0.68, radius: int = 12, pad: int = 24) -> StyleBoxFlat:
+static func make_glass_panel(highlighted: bool = false, bg_alpha: float = 0.68, radius: int = 10, pad: int = 24) -> StyleBoxFlat:
 	var st := StyleBoxFlat.new()
 	if highlighted:
-		st.bg_color = Color(0.08, 0.11, 0.16, clampf(bg_alpha + 0.18, 0.0, 0.92))
-		st.border_color = Color(0.0, 0.83, 1.0, 0.48)
+		st.bg_color = Color(0.10, 0.12, 0.16, clampf(bg_alpha + 0.16, 0.0, 0.90))
+		st.border_color = Color(0.133, 0.902, 0.290, 0.55)
 	else:
-		st.bg_color = Color(0.04, 0.055, 0.085, clampf(bg_alpha + 0.18, 0.45, 0.86))
-		st.border_color = Color(0.75, 0.88, 1.0, 0.14)
+		st.bg_color = Color(0.078, 0.094, 0.125, clampf(bg_alpha + 0.10, 0.48, 0.84))
+		st.border_color = Color(0.553, 0.600, 0.682, 0.20)
 	st.set_border_width_all(1)
 	st.set_corner_radius_all(radius)
-	st.shadow_color = Color(0.0, 0.0, 0.0, 0.52)
-	st.shadow_size = 24
+	st.shadow_color = Color(0.0, 0.0, 0.0, 0.50)
+	st.shadow_size = 20
 	st.shadow_offset = Vector2(0, 8)
 	st.content_margin_left = pad
 	st.content_margin_right = pad
@@ -87,19 +88,19 @@ static func make_primary_cta(txt: String, min_sz: Vector2 = Vector2(280, 52), fo
 	btn.add_theme_color_override("font_pressed_color", Color(0.01, 0.03, 0.05))
 	btn.add_theme_color_override("font_focus_color", Color(0.01, 0.03, 0.05))
 	var n := StyleBoxFlat.new()
-	n.bg_color = Color(0.0, 0.83, 1.0, 0.98)
+	n.bg_color = Color(0.133, 0.902, 0.290, 0.98)
 	n.skew = Vector2(-0.14, 0.0)
 	n.set_corner_radius_all(6)
-	n.shadow_color = Color(0.0, 0.83, 1.0, 0.28)
-	n.shadow_size = 16
+	n.shadow_color = Color(0.133, 0.902, 0.290, 0.22)
+	n.shadow_size = 14
 	n.shadow_offset = Vector2(0, 4)
 	var h := n.duplicate() as StyleBoxFlat
-	h.bg_color = Color(0.28, 0.92, 1.0, 1.0)
+	h.bg_color = Color(0.24, 0.96, 0.38, 1.0)
 	var p := n.duplicate() as StyleBoxFlat
-	p.bg_color = Color(0.0, 0.68, 0.85, 1.0)
+	p.bg_color = Color(0.09, 0.72, 0.22, 1.0)
 	var f := n.duplicate() as StyleBoxFlat
-	f.bg_color = Color(0.95, 0.98, 1.0, 1.0)
-	f.border_color = Color(0.14, 0.90, 0.30, 1.0)
+	f.bg_color = Color(0.949, 0.961, 0.973, 1.0)
+	f.border_color = Color(0.133, 0.902, 0.290, 1.0)
 	f.set_border_width_all(2)
 	btn.add_theme_stylebox_override("normal", n)
 	btn.add_theme_stylebox_override("hover", h)
@@ -145,8 +146,8 @@ static func set_glass_button_active(btn: Button, active: bool) -> void:
 	var p := n.duplicate() as StyleBoxFlat
 	p.bg_color = Color(0.84, 0.87, 0.91, 1.0) if active else Color(1.0, 1.0, 1.0, 0.18)
 	var f := n.duplicate() as StyleBoxFlat
-	f.bg_color = Color(0.95, 0.98, 1.0, 1.0) if active else Color(0.0, 0.83, 1.0, 0.18)
-	f.border_color = Color(0.14, 0.90, 0.30, 1.0) if active else Color(0.0, 0.83, 1.0, 0.95)
+	f.bg_color = Color(0.949, 0.961, 0.973, 1.0) if active else Color(0.133, 0.902, 0.290, 0.14)
+	f.border_color = Color(0.133, 0.902, 0.290, 1.0)
 	f.set_border_width_all(2)
 	btn.add_theme_stylebox_override("normal", n)
 	btn.add_theme_stylebox_override("hover", h)
@@ -169,15 +170,15 @@ static func set_nav_tab_active(btn: Button, active: bool) -> void:
 	st.skew = Vector2(-0.14, 0.0)
 	st.set_corner_radius_all(5)
 	if active:
-		st.bg_color = Color(0.0, 0.83, 1.0, 0.14)
-		st.border_color = Color(0.0, 0.83, 1.0, 0.92)
+		st.bg_color = Color(0.133, 0.902, 0.290, 0.14)
+		st.border_color = Color(0.133, 0.902, 0.290, 0.95)
 		st.border_width_bottom = 2
-		btn.add_theme_color_override("font_color", Color.WHITE)
+		btn.add_theme_color_override("font_color", COL_TEXT)
 	else:
 		st.bg_color = Color(0.0, 0.0, 0.0, 0.0)
 		btn.add_theme_color_override("font_color", COL_MUTED)
 	var h := st.duplicate() as StyleBoxFlat
-	h.bg_color = Color(0.0, 0.83, 1.0, 0.20) if active else Color(1.0, 1.0, 1.0, 0.07)
+	h.bg_color = Color(0.133, 0.902, 0.290, 0.20) if active else Color(0.949, 0.961, 0.973, 0.07)
 	btn.add_theme_stylebox_override("normal", st)
 	btn.add_theme_stylebox_override("hover", h)
 	btn.add_theme_stylebox_override("pressed", st)

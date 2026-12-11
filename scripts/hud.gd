@@ -33,6 +33,9 @@ var sticker_toast_panel: PanelContainer
 var sticker_toast_lbl: Label
 var tutorial_panel: PanelContainer
 var tutorial_step_lbl: Label
+var cam_mode_btn: Button
+var powerup_toast_lbl: Label
+var _powerup_toast_tw: Tween = null
 var tutorial_title_lbl: Label
 var tutorial_desc_lbl: Label
 var tutorial_bar: ProgressBar
@@ -43,6 +46,7 @@ var res_level_lbl: Label
 
 var pos_big_label: Label
 var pos_total_label: Label
+var live_standings_lbl: RichTextLabel = null
 var lap_val_label: Label
 var speed_val_label: Label
 var gear_val_label: Label
@@ -81,52 +85,75 @@ class MinimapControl extends Control:
 
 	func _draw() -> void:
 		var center := size * 0.5
-		var radius := minf(size.x, size.y) * 0.46
-		draw_circle(center, radius, Color(0.04, 0.05, 0.08, 0.72))
-		draw_arc(center, radius, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.14), 1.5, true)
+		var radius := minf(size.x, size.y) * 0.48
+		# Blur-style semi-transparent frosted glass radar disc (never opaque black!)
+		draw_circle(center, radius, Color(0.08, 0.14, 0.24, 0.42))
+		draw_arc(center, radius, 0.0, TAU, 64, Color(0.45, 0.78, 1.0, 0.65), 2.0, true)
+		draw_arc(center, radius * 0.62, 0.0, TAU, 48, Color(0.65, 0.85, 1.0, 0.14), 1.0, true)
 
-		if hud_ref == null or hud_ref.track_curve == null:
+		if hud_ref == null or hud_ref.track_curve == null or not is_instance_valid(hud_ref.player_node):
 			return
 
+		var p_pos := hud_ref.player_node.global_position
+		var p_yaw := float(hud_ref.player_node.get("yaw_angle")) if hud_ref.player_node.get("yaw_angle") != null else hud_ref.player_node.rotation.y
+		# Heading-Up radar rotation: player always faces UP on the radar (just like Blur!)
+		var cos_a := cos(-p_yaw)
+		var sin_a := sin(-p_yaw)
+		var radar_scale := radius / 145.0 # 145m live tactical view radius
+
+		var to_radar := func(wpos: Vector3) -> Vector2:
+			var dx := wpos.x - p_pos.x
+			var dz := wpos.z - p_pos.z
+			var rx := dx * cos_a - dz * sin_a
+			var rz := dx * sin_a + dz * cos_a
+			return center + Vector2(rx, rz) * radar_scale
+
+		# Draw wide semi-transparent glowing road ribbon clipped softly inside radar circle
 		var pts_3d := hud_ref.track_curve.get_baked_points()
-		if pts_3d.size() < 4:
-			return
+		if pts_3d.size() >= 4:
+			var step := maxi(1, int(pts_3d.size() / 96.0))
+			var prev_pt := Vector2.ZERO
+			var has_prev := false
+			for i in range(0, pts_3d.size() + step, step):
+				var p3 := pts_3d[i % pts_3d.size()]
+				var rp: Vector2 = to_radar.call(p3)
+				if rp.distance_to(center) <= radius * 0.94:
+					if has_prev:
+						draw_line(prev_pt, rp, Color(0.95, 0.62, 0.25, 0.36), 8.0, true)
+						draw_line(prev_pt, rp, Color(0.96, 0.98, 1.0, 0.72), 2.2, true)
+					prev_pt = rp
+					has_prev = true
+				else:
+					has_prev = false
 
-		var min_v := Vector2(pts_3d[0].x, pts_3d[0].z)
-		var max_v := min_v
-		for p in pts_3d:
-			min_v.x = minf(min_v.x, p.x)
-			min_v.y = minf(min_v.y, p.z)
-			max_v.x = maxf(max_v.x, p.x)
-			max_v.y = maxf(max_v.y, p.z)
-
-		var span := (max_v - min_v).max_axis_index()
-		var scale_f := (radius * 1.48) / maxf(1.0, (max_v - min_v)[span])
-		var mid := (min_v + max_v) * 0.5
-
-		var poly := PackedVector2Array()
-		var step := maxi(1, int(pts_3d.size() / 80.0))
-		for i in range(0, pts_3d.size(), step):
-			var p2 := Vector2(pts_3d[i].x, pts_3d[i].z)
-			poly.append(center + (p2 - mid) * scale_f)
-		poly.append(poly[0])
-		draw_polyline(poly, Color(0.92, 0.94, 0.98, 0.85), 3.0, true)
-
+		# Draw AI rivals (orange triangles/dots)
 		for ai in hud_ref.rival_nodes:
 			if is_instance_valid(ai):
-				var rp := center + (Vector2(ai.global_position.x, ai.global_position.z) - mid) * scale_f
-				draw_circle(rp, 3.6, Color(0.95, 0.56, 0.20, 0.90))
+				var rp: Vector2 = to_radar.call(ai.global_position)
+				var offset := rp - center
+				if offset.length() > radius * 0.88:
+					rp = center + offset.normalized() * (radius * 0.88)
+				draw_circle(rp, 3.8, Color(1.0, 0.56, 0.18, 0.92))
 
+		# Draw LAN/Online human friends (bright electric cyan with white rim!)
 		for rc in hud_ref.remote_nodes:
 			if is_instance_valid(rc):
-				var lp := center + (Vector2(rc.global_position.x, rc.global_position.z) - mid) * scale_f
-				draw_circle(lp, 4.8, Color(0.22, 0.72, 1.0))
-				draw_arc(lp, 4.8, 0, TAU, 16, Color.WHITE, 1.2)
+				var lp: Vector2 = to_radar.call(rc.global_position)
+				var offset := lp - center
+				if offset.length() > radius * 0.88:
+					lp = center + offset.normalized() * (radius * 0.88)
+				draw_circle(lp, 4.8, Color(0.22, 0.78, 1.0, 0.96))
+				draw_arc(lp, 4.8, 0, TAU, 16, Color.WHITE, 1.4)
 
-		if is_instance_valid(hud_ref.player_node):
-			var pp := center + (Vector2(hud_ref.player_node.global_position.x, hud_ref.player_node.global_position.z) - mid) * scale_f
-			draw_circle(pp, 5.2, Color(0.14, 0.90, 0.30))
-			draw_arc(pp, 5.2, 0, TAU, 16, Color.WHITE, 1.4)
+		# Draw Player white directional chevron right in the center (Blur-style!)
+		var arrow := PackedVector2Array([
+			center + Vector2(0.0, -7.5),
+			center + Vector2(5.2, 5.5),
+			center + Vector2(0.0, 2.5),
+			center + Vector2(-5.2, 5.5),
+		])
+		draw_colored_polygon(arrow, Color(0.16, 0.96, 0.38, 0.98))
+		draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color.WHITE, 1.3, true)
 
 
 class LockReticleControl extends Control:
@@ -193,6 +220,46 @@ void fragment() {
 	pos_title.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
 	lv.add_child(pos_title)
 
+	# Compact Camera Mode selector pill right under Position panel (C / Y / Click)
+	cam_mode_btn = Button.new()
+	cam_mode_btn.text = "CAM: NORMALE [C]"
+	cam_mode_btn.offset_left = 28
+	cam_mode_btn.offset_top = 130
+	cam_mode_btn.offset_right = 196
+	cam_mode_btn.offset_bottom = 162
+	cam_mode_btn.focus_mode = Control.FOCUS_NONE
+	cam_mode_btn.add_theme_font_size_override("font_size", 12)
+	cam_mode_btn.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
+	var cam_sb := StyleBoxFlat.new()
+	cam_sb.bg_color = Color(0.05, 0.065, 0.09, 0.78)
+	cam_sb.border_color = Color(0.13, 0.90, 0.29, 0.65)
+	cam_sb.set_border_width_all(1)
+	cam_sb.corner_radius_top_left = 6
+	cam_sb.corner_radius_top_right = 6
+	cam_sb.corner_radius_bottom_left = 6
+	cam_sb.corner_radius_bottom_right = 6
+	cam_mode_btn.add_theme_stylebox_override("normal", cam_sb)
+	cam_mode_btn.add_theme_stylebox_override("hover", cam_sb)
+	cam_mode_btn.add_theme_stylebox_override("pressed", cam_sb)
+	cam_mode_btn.pressed.connect(func() -> void:
+		if player_node != null and player_node.has_method("cycle_camera_mode"):
+			player_node.call("cycle_camera_mode")
+	)
+	add_child(cam_mode_btn)
+
+	# Crisp Power-Up Action Toast (explains Shockwave, Repair, Nitro, Shield, Lightning, Mine live!)
+	powerup_toast_lbl = Label.new()
+	powerup_toast_lbl.anchor_left = 0.20; powerup_toast_lbl.anchor_right = 0.80
+	powerup_toast_lbl.anchor_top = 0.0; powerup_toast_lbl.anchor_bottom = 0.0
+	powerup_toast_lbl.offset_top = 128; powerup_toast_lbl.offset_bottom = 160
+	powerup_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	powerup_toast_lbl.add_theme_font_size_override("font_size", 15)
+	powerup_toast_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.96))
+	powerup_toast_lbl.add_theme_constant_override("outline_size", 5)
+	powerup_toast_lbl.modulate.a = 0.0
+	powerup_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(powerup_toast_lbl)
+
 	var pos_row := HBoxContainer.new()
 	lv.add_child(pos_row)
 
@@ -208,6 +275,17 @@ void fragment() {
 	pos_total_label.add_theme_font_size_override("font_size", 22)
 	pos_total_label.add_theme_color_override("font_color", Color(0.85, 0.9, 0.95))
 	pos_row.add_child(pos_total_label)
+
+	# Blur-style compact live standings under Position (1 nelson, 2 Khan, 3 ...)
+	live_standings_lbl = RichTextLabel.new()
+	live_standings_lbl.bbcode_enabled = true
+	live_standings_lbl.fit_content = true
+	live_standings_lbl.scroll_active = false
+	live_standings_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	live_standings_lbl.custom_minimum_size = Vector2(168, 92)
+	live_standings_lbl.add_theme_font_size_override("normal_font_size", 11)
+	live_standings_lbl.position = Vector2(24, 168)
+	add_child(live_standings_lbl)
 
 	# 2. TOP-CENTER LIVE REAR-VIEW MIRROR + 5 HEALTH LEDS
 	var mirror_frame := PanelContainer.new()
@@ -227,9 +305,11 @@ void fragment() {
 	mirror_frame.add_child(svc)
 
 	mirror_viewport = SubViewport.new()
-	mirror_viewport.size = Vector2i(280, 56)
+	mirror_viewport.size = Vector2i(224, 48)
 	mirror_viewport.positional_shadow_atlas_size = 0
-	mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	mirror_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	# Throttle rear-view mirror to ~20 Hz (1 frame in 3) -> cuts second-pass GPU cost by 67%!
+	mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	svc.add_child(mirror_viewport)
 
 	var health_tab := PanelContainer.new()
@@ -592,11 +672,12 @@ func _build_mobile_touch_controls() -> void:
 	touch_controls_root.add_child(right_wrap)
 
 	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 8)
+	act_row.add_theme_constant_override("separation", 6)
 	right_wrap.add_child(act_row)
-	act_row.add_child(_make_touch_btn("TIR AR.", Vector2(88, 46), "rear_fire", 11))
-	act_row.add_child(_make_touch_btn("POUVOIR", Vector2(98, 46), "fire", 11))
-	act_row.add_child(_make_touch_btn("NITRO", Vector2(86, 46), "boost", 11))
+	act_row.add_child(_make_touch_btn("⇄ SLOT", Vector2(72, 46), "cycle", 11))
+	act_row.add_child(_make_touch_btn("TIR AR.", Vector2(76, 46), "rear_fire", 11))
+	act_row.add_child(_make_touch_btn("POUVOIR", Vector2(88, 46), "fire", 11))
+	act_row.add_child(_make_touch_btn("NITRO", Vector2(74, 46), "boost", 11))
 
 	var ped_row := HBoxContainer.new()
 	ped_row.add_theme_constant_override("separation", 10)
@@ -631,6 +712,18 @@ func _make_touch_btn(txt: String, sz: Vector2, input_key: String, font_sz: int =
 	b.add_theme_stylebox_override("hover", st)
 	b.add_theme_stylebox_override("pressed", st_p)
 	b.focus_mode = Control.FOCUS_NONE
+	# True Android/Mobile multi-touch support (drive Left/Right + Gas + Powerups simultaneously!)
+	var active_finger := [-1]
+	b.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventScreenTouch:
+			var te := ev as InputEventScreenTouch
+			if te.pressed:
+				active_finger[0] = te.index
+				_set_touch_input(input_key, true)
+			elif active_finger[0] == te.index or not te.pressed:
+				active_finger[0] = -1
+				_set_touch_input(input_key, false)
+	)
 	b.button_down.connect(_set_touch_input.bind(input_key, true))
 	b.button_up.connect(_set_touch_input.bind(input_key, false))
 	return b
@@ -707,35 +800,36 @@ func _build_pause_and_results_overlays() -> void:
 	r_card.add_child(rv)
 
 	var r_title := Label.new()
-	r_title.text = "COURSE TERMINÉE — PORT DE DOUALA"
+	r_title.name = "ResTitleLbl"
+	r_title.text = "RÉSUMÉ DE COURSE — LUZOR"
 	r_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	r_title.add_theme_font_size_override("font_size", 15)
-	r_title.add_theme_color_override("font_color", Color(0.32, 0.82, 1.0))
+	r_title.add_theme_font_size_override("font_size", 14)
+	r_title.add_theme_color_override("font_color", Color(0.553, 0.600, 0.682))
 	rv.add_child(r_title)
 
 	res_rank_lbl = Label.new()
-	res_rank_lbl.text = "1er / 6"
+	res_rank_lbl.text = "1ST"
 	res_rank_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	res_rank_lbl.add_theme_font_size_override("font_size", 52)
-	res_rank_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.18))
+	res_rank_lbl.add_theme_font_size_override("font_size", 68)
+	res_rank_lbl.add_theme_color_override("font_color", Color(0.133, 0.902, 0.290))
 	rv.add_child(res_rank_lbl)
 
 	res_time_lbl = Label.new()
 	res_time_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	res_time_lbl.add_theme_font_size_override("font_size", 18)
-	res_time_lbl.add_theme_color_override("font_color", Color.WHITE)
+	res_time_lbl.add_theme_color_override("font_color", Color(0.949, 0.961, 0.973))
 	rv.add_child(res_time_lbl)
 
 	res_rewards_lbl = Label.new()
 	res_rewards_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	res_rewards_lbl.add_theme_font_size_override("font_size", 17)
-	res_rewards_lbl.add_theme_color_override("font_color", Color(0.18, 0.96, 0.52))
+	res_rewards_lbl.add_theme_font_size_override("font_size", 16)
+	res_rewards_lbl.add_theme_color_override("font_color", Color(0.133, 0.902, 0.290))
 	rv.add_child(res_rewards_lbl)
 
 	res_level_lbl = Label.new()
 	res_level_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	res_level_lbl.add_theme_font_size_override("font_size", 16)
-	res_level_lbl.add_theme_color_override("font_color", Color(1.0, 0.55, 0.12))
+	res_level_lbl.add_theme_font_size_override("font_size", 14)
+	res_level_lbl.add_theme_color_override("font_color", Color(0.553, 0.600, 0.682))
 	rv.add_child(res_level_lbl)
 
 	var rb_row := HBoxContainer.new()
@@ -743,19 +837,19 @@ func _build_pause_and_results_overlays() -> void:
 	rb_row.add_theme_constant_override("separation", 14)
 	rv.add_child(rb_row)
 
-	var b_rematch := _make_overlay_btn("↻  REVANCHE", Color(1.0, 0.48, 0.10))
-	b_rematch.custom_minimum_size = Vector2(200, 50)
+	var b_rematch := _make_overlay_btn("REVANCHE", Color(0.133, 0.902, 0.290))
+	b_rematch.custom_minimum_size = Vector2(200, 48)
 	b_rematch.pressed.connect(emit_signal.bind("restart_requested"))
 	rb_row.add_child(b_rematch)
 	results_first_btn = b_rematch
 
-	var b_garage := _make_overlay_btn("GARAGE", Color(0.14, 0.84, 0.48))
-	b_garage.custom_minimum_size = Vector2(180, 50)
+	var b_garage := _make_overlay_btn("GARAGE", Color(0.24, 0.29, 0.36))
+	b_garage.custom_minimum_size = Vector2(180, 48)
 	b_garage.pressed.connect(emit_signal.bind("garage_requested"))
 	rb_row.add_child(b_garage)
 
-	var b_menu := _make_overlay_btn("MENU D'OUVERTURE", Color(0.24, 0.72, 1.0))
-	b_menu.custom_minimum_size = Vector2(210, 50)
+	var b_menu := _make_overlay_btn("MENU PRINCIPAL", Color(0.18, 0.22, 0.28))
+	b_menu.custom_minimum_size = Vector2(210, 48)
 	b_menu.pressed.connect(emit_signal.bind("menu_requested"))
 	rb_row.add_child(b_menu)
 
@@ -782,10 +876,14 @@ func show_results(rank: int, total: int, time_sec: float, rewards: Dictionary, c
 	if results_overlay == null:
 		return
 	if total <= 1:
-		res_rank_lbl.text = "CONTRE-LA-MONTRE"
+		res_rank_lbl.text = "CHRONO"
 	else:
-		var suffix := "er" if rank == 1 else "e"
-		res_rank_lbl.text = "%d%s / %d" % [rank, suffix, total]
+		var suffix := "ER" if rank == 1 else "E"
+		res_rank_lbl.text = "%d%s  /  %d" % [rank, suffix, total]
+	var t_lbl := results_overlay.find_child("ResTitleLbl", true, false) as Label
+	if t_lbl:
+		var t_spec := TrackDatabase.get_track(GameState.selected_track_id)
+		t_lbl.text = "RÉSUMÉ DE COURSE  •  %s" % str(t_spec.get("name", "LUZOR")).to_upper()
 	var mins := int(time_sec / 60.0)
 	var secs := fmod(time_sec, 60.0)
 	var rec_str := "  •  NOUVEAU RECORD" if bool(rewards.get("is_new_record", false)) else ""
@@ -810,6 +908,9 @@ func show_results(rank: int, total: int, time_sec: float, rewards: Dictionary, c
 		extra_lines.append("PASSAGE AU NIVEAU %d (+500 PIÈCES)" % int(rewards.get("new_level", 1)))
 	res_level_lbl.text = "\n".join(extra_lines)
 	results_overlay.visible = true
+	results_overlay.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(results_overlay, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	if results_first_btn:
 		results_first_btn.call_deferred("grab_focus")
 
@@ -832,17 +933,100 @@ func bind_mirror_and_minimap(main_world: World3D, mirror_cam: Camera3D, curve: C
 		mirror_cam.reparent(mirror_viewport, false)
 	else:
 		mirror_viewport.add_child(mirror_cam)
+	mirror_cam.far = 140.0
 	mirror_cam.current = true
+	mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if p_node != null and p_node.has_signal("camera_mode_changed"):
+		if not p_node.is_connected("camera_mode_changed", _on_camera_mode_changed):
+			p_node.connect("camera_mode_changed", _on_camera_mode_changed)
+	if p_node != null and p_node.has_method("get_camera_mode_label") and cam_mode_btn != null:
+		cam_mode_btn.text = "CAM: %s [C]" % str(p_node.call("get_camera_mode_label"))
+
+
+var _mirror_tick: int = 0
+
+
+func _process(_delta: float) -> void:
+	if mirror_viewport != null and mirror_viewport.is_inside_tree():
+		_mirror_tick += 1
+		if _mirror_tick >= 3:
+			_mirror_tick = 0
+			mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func update_live_standings(entries: Array) -> void:
+	if live_standings_lbl == null:
+		return
+	var bb := ""
+	var limit := mini(entries.size(), 5)
+	for i in range(limit):
+		var e: Dictionary = entries[i]
+		var nm: String = str(e.get("name", "Pilote")).substr(0, 12)
+		var is_me: bool = bool(e.get("is_player", false))
+		var is_net: bool = bool(e.get("is_remote", false))
+		if is_me:
+			bb += "[color=#22E64A][b]%d  %s[/b][/color]\n" % [i + 1, nm.to_upper()]
+		elif is_net:
+			bb += "[color=#4CC3FF]%d  %s[/color]\n" % [i + 1, nm]
+		else:
+			bb += "[color=#D8E0EA]%d  %s[/color]\n" % [i + 1, nm]
+	live_standings_lbl.text = bb
+
+
+func _on_camera_mode_changed(_mode_idx: int, mode_label: String) -> void:
+	if cam_mode_btn != null:
+		cam_mode_btn.text = "CAM: %s [C]" % mode_label
 
 
 func _powerup_role(t: String) -> String:
 	match t:
 		"NITRO": return "VITESSE"
 		"SHIELD": return "DÉFENSE"
-		"SHOCKWAVE": return "ZONE 360°"
+		"SHOCKWAVE": return "BARGE 360°"
 		"LIGHTNING": return "GUIDÉ"
 		"MINE": return "PIÈGE AR."
+		"REPAIR": return "SOIN +35%"
+		"THUNDER": return "FOUDRE 1ER"
 	return ""
+
+
+func show_powerup_feedback(p_type: String) -> void:
+	if powerup_toast_lbl == null:
+		return
+	var msg := ""
+	var col := Color(0.95, 0.97, 1.0)
+	match p_type:
+		"SHOCKWAVE":
+			msg = "BARGE VIOLETTE 360°  —  PROJECTION & DÉGÂTS AUTOUR DE VOUS !"
+			col = Color(0.88, 0.35, 1.0)
+		"REPAIR":
+			msg = "RÉPARATION (CLÉ)  —  +35% SANTÉ RESTAURÉE !"
+			col = Color(0.133, 0.902, 0.290)
+		"THUNDER":
+			msg = "TONNERRE !  —  3 COLONNES D'ÉCLAIRS DÉPLOYÉES DEVANT LE 1ER !"
+			col = Color(0.35, 0.86, 1.0)
+		"NITRO":
+			msg = "NITRO  —  ACCÉLÉRATION TURBO !"
+			col = Color(1.0, 0.52, 0.14)
+		"SHIELD":
+			msg = "BOUCLIER  —  PROTECTION CONTRE LES IMPACTS !"
+			col = Color(0.15, 0.88, 0.96)
+		"LIGHTNING":
+			msg = "ÉCLAIR GUIDÉ  —  TIR VERROUILLÉ SUR LE RIVAL !"
+			col = Color(0.25, 0.78, 1.0)
+		"MINE":
+			msg = "MINE  —  PIÈGE EXPLOSIF DÉPOSÉ SUR LA PISTE !"
+			col = Color(1.0, 0.22, 0.26)
+	if msg == "":
+		return
+	powerup_toast_lbl.text = msg
+	powerup_toast_lbl.add_theme_color_override("font_color", col)
+	if _powerup_toast_tw != null and _powerup_toast_tw.is_valid():
+		_powerup_toast_tw.kill()
+	powerup_toast_lbl.modulate.a = 1.0
+	_powerup_toast_tw = create_tween()
+	_powerup_toast_tw.tween_interval(1.45)
+	_powerup_toast_tw.tween_property(powerup_toast_lbl, "modulate:a", 0.0, 0.45)
 
 
 func update_hud(

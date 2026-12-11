@@ -28,6 +28,7 @@ ContentManager="*res://scripts/core/content_manager.gd"
 AdaptiveQualityManager="*res://scripts/core/adaptive_quality_manager.gd"
 ApiClient="*res://scripts/net/api_client.gd"
 AuthManager="*res://scripts/net/auth_manager.gd"
+LoadingScreen="*res://scripts/ui/core/loading_screen.gd"
 
 [display]
 
@@ -35,6 +36,7 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/handheld/orientation=0
 
 [physics]
 
@@ -46,3 +48,6 @@ rendering_device/driver.windows="d3d12"
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="mobile"
 renderer/rendering_method.web="gl_compatibility"
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=1
+anti_aliasing/quality/screen_space_aa=1

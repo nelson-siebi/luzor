@@ -11,9 +11,12 @@ var _net_timer: float = 0.0
 func _ready() -> void:
 	if ContentManager:
 		ContentManager.network_tier_changed.connect(_on_network_tier_changed)
-	# Force optimal realism on PC by default if user chose AUTO and hasn't dropped FPS yet
-	if not OS.has_feature("web") and not OS.has_feature("android") and GameState.graphics_quality == "AUTO":
-		GameState.adaptive_tier = "HIGH"
+	# Smart GPU auto-detection: keep HIGH on dedicated GPUs (RTX/RX), use smooth MEDIUM on Intel HD / integrated / Web
+	if GameState.graphics_quality == "AUTO":
+		if OS.has_feature("web") or OS.has_feature("android") or GameState.is_integrated_gpu():
+			GameState.adaptive_tier = "MEDIUM"
+		else:
+			GameState.adaptive_tier = "HIGH"
 
 
 func _process(delta: float) -> void:

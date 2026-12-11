@@ -29,6 +29,7 @@ var music_player: AudioStreamPlayer
 var ambience_player: AudioStreamPlayer
 var active_bolts: Array[Dictionary] = []
 var active_shockwaves: Array[Dictionary] = []
+var active_thunder_domes: Array[Dictionary] = []
 var active_mines: Array[Area3D] = []
 var ai_attack_timer: float = 10.0
 var final_lap_triggered: bool = false
@@ -43,6 +44,7 @@ var frame_counter: int = 0
 var capture_preview_mode: bool = false
 var capture_shot_path: String = ""
 var capture_aerial_path: String = ""
+var capture_intro_path: String = ""
 var aerial_cam: Camera3D = null
 var capture_show_stickers: bool = false
 var tutorial_step: int = 0
@@ -61,6 +63,8 @@ func _ready() -> void:
 			capture_shot_path = cli[i + 1]
 		elif cli[i] == "--capture-aerial":
 			capture_aerial_path = cli[i + 1]
+		elif cli[i] == "--capture-intro":
+			capture_intro_path = cli[i + 1]
 		elif cli[i] == "--track":
 			GameState.selected_track_id = cli[i + 1]
 		elif cli[i] == "--time":
@@ -104,11 +108,32 @@ func _ready() -> void:
 	track.name = "Track"
 	track.track_id = GameState.selected_track_id
 	track.time_of_day = GameState.selected_time_of_day
+	track.auto_build_on_ready = false
 	var is_custom_mode := (GameState.game_mode == "QUICK_RACE" or GameState.game_mode == "SPLIT_SCREEN")
 	track.enable_powerups = (GameState.game_mode != "TIME_TRIAL") and (GameState.custom_powerups_enabled if is_custom_mode else true)
 	add_child(track)
 
-	call_deferred("_spawn_racers")
+	call_deferred("_assemble_race_progressive")
+
+
+func _report_load(ratio: float, label: String) -> void:
+	if LoadingScreen != null and LoadingScreen.has_method("set_assembly_progress"):
+		LoadingScreen.call("set_assembly_progress", ratio, label)
+
+
+func _assemble_race_progressive() -> void:
+	_report_load(0.48, "ASSEMBLAGE DU CIRCUIT…")
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	await track.build_track_progressive(Callable(self, "_report_load"))
+	if not is_inside_tree():
+		return
+	await _spawn_racers()
+	if not is_inside_tree():
+		return
+	if LoadingScreen != null and LoadingScreen.has_method("finish_loading"):
+		LoadingScreen.call("finish_loading")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -145,17 +170,25 @@ func _physics_process(delta: float) -> void:
 	if player and track and track.path:
 		if (GameState.game_mode == "LAN" or GameState.game_mode == "ONLINE") and NetworkManager.is_multiplayer_active() and not race_is_finished:
 			net_sync_timer += delta
-			if net_sync_timer >= 0.04:
+			var sync_step := 0.033 if GameState.game_mode == "LAN" else 0.045
+			if net_sync_timer >= sync_step:
 				net_sync_timer = 0.0
+				var active_pwr := ""
+				if player.powerup_slots.size() > 0:
+					active_pwr = str(player.powerup_slots[0])
+				var is_brk := Input.is_action_pressed("ui_down") or player.forward_speed < -0.5
 				NetworkManager.send_local_car_state(
 					player.global_position,
+					player.get_planar_velocity(),
 					player.yaw_angle,
 					player.forward_speed,
 					player.steer_filtered,
 					player.is_drifting,
+					is_brk,
 					player.health,
 					player.shield_timer > 0.0,
 					player.nitro_timer > 0.0,
+					active_pwr,
 					player.current_lap
 				)
 		if player.race_started and not race_is_finished:
@@ -169,9 +202,10 @@ func _physics_process(delta: float) -> void:
 		_update_race_positions()
 		_update_homing_bolts(delta)
 		_update_shockwaves(delta)
+		_update_thunder_domes(delta)
 		_update_ai_tactical_weapons(delta)
 
-	if capture_preview_mode or capture_shot_path != "" or capture_aerial_path != "":
+	if (capture_preview_mode or capture_shot_path != "" or capture_aerial_path != "") and is_instance_valid(player) and hud != null:
 		frame_counter += 1
 		if capture_show_stickers and frame_counter == 12 and hud:
 			hud.toggle_sticker_wheel(1)
@@ -351,6 +385,20 @@ func _update_race_positions() -> void:
 		hp.race_position = rk
 		hp.total_racers = total_r
 
+	if hud != null and hud.has_method("update_live_standings") and Engine.get_physics_frames() % 10 == 0:
+		var order: Array = []
+		for k in range(total_r):
+			var r_node := racers[k]
+			var r_name: String = GameState.player_name if (r_node == player) else (str(r_node.get("driver_name")) if r_node.get("driver_name") != null else r_node.name)
+			order.append({
+				"score": scores[k],
+				"name": r_name,
+				"is_player": (r_node == player),
+				"is_remote": (r_node is RemoteCar),
+			})
+		order.sort_custom(func(a, b): return float(a["score"]) > float(b["score"]))
+		hud.call("update_live_standings", order)
+
 	if split_standings_lbl:
 		var lines: Array[String] = ["CLASSEMENT EN DIRECT\n"]
 		for idx in range(human_players.size()):
@@ -381,7 +429,27 @@ func _setup_input_map() -> void:
 
 func _setup_environment() -> void:
 	var t_spec: Dictionary = TrackDatabase.get_track(GameState.selected_track_id)
-	var lp: Dictionary = TrackDatabase.get_lighting_preset(str(t_spec.get("theme", "HARBOR")), GameState.selected_time_of_day)
+	var theme_name: String = str(t_spec.get("theme", "HARBOR"))
+	if theme_name == "REAL_WORLD_STUDIO":
+		var LookdevEnv = preload("res://scripts/track_studio/lookdev_environment.gd")
+		var world_env_rw := WorldEnvironment.new()
+		world_env_rw.name = "RealWorldStudioEnv"
+		add_child(world_env_rw)
+		var sun_rw := DirectionalLight3D.new()
+		sun_rw.name = "RealWorldStudioSun"
+		add_child(sun_rw)
+		var preset_key := "DOUALA_DAY"
+		if GameState.selected_time_of_day == "NIGHT":
+			preset_key = "NIGHT_WET"
+		elif GameState.selected_time_of_day == "SUNSET":
+			preset_key = "GOLDEN_HOUR"
+		var q_tier := AdaptiveQualityManager.get_effective_tier() if AdaptiveQualityManager != null else "HIGH"
+		LookdevEnv.apply_preset(preset_key, world_env_rw, sun_rw, q_tier)
+		main_env = world_env_rw.environment
+		main_sun = sun_rw
+		return
+
+	var lp: Dictionary = TrackDatabase.get_lighting_preset(theme_name, GameState.selected_time_of_day)
 
 	var world_env := WorldEnvironment.new()
 	var env := Environment.new()
@@ -455,7 +523,9 @@ func _spawn_racers() -> void:
 	player.headlights_enabled = (GameState.selected_time_of_day == "NIGHT")
 	if GameState.game_mode == "SPLIT_SCREEN":
 		player.driver_tag = "J1"
+	_report_load(0.80, "PRÉPARATION DE VOTRE VÉHICULE…")
 	add_child(player)
+	await get_tree().process_frame
 	var use_multi_grid := (GameState.game_mode == "LAN" or GameState.game_mode == "ONLINE" or GameState.game_mode == "SPLIT_SCREEN")
 	var grid_arr: Array[Transform3D] = track.multi_spawn_transforms if use_multi_grid else track.spawn_transforms
 	var my_slot := NetworkManager.get_my_spawn_slot() if ((GameState.game_mode == "LAN" or GameState.game_mode == "ONLINE") and NetworkManager.is_multiplayer_active()) else 0
@@ -464,6 +534,12 @@ func _spawn_racers() -> void:
 		player.powerup_slots = ["", "", ""]
 		player.call("_update_bumper_hud")
 	player.shockwave_triggered.connect(_on_shockwave)
+	player.repair_triggered.connect(_on_repair_triggered)
+	player.thunder_triggered.connect(_on_thunder_triggered)
+	player.powerup_used.connect(func(p_type: String) -> void:
+		if hud != null and hud.has_method("show_powerup_feedback"):
+			hud.call("show_powerup_feedback", p_type)
+	)
 	player.lightning_triggered.connect(_on_lightning)
 	player.mine_dropped.connect(_on_mine_dropped)
 	player.lap_changed.connect(_on_player_lap_changed)
@@ -534,6 +610,8 @@ func _spawn_racers() -> void:
 		NetworkManager.remote_state_received.connect(_on_lan_remote_state)
 		NetworkManager.remote_weapon_received.connect(_on_lan_remote_weapon)
 		NetworkManager.remote_sticker_received.connect(_on_lan_remote_sticker)
+		if not NetworkManager.remote_hit_received.is_connected(_on_lan_remote_hit):
+			NetworkManager.remote_hit_received.connect(_on_lan_remote_hit)
 		NetworkManager.player_left_race.connect(_on_lan_player_left)
 		NetworkManager.host_disconnected.connect(_on_lan_host_disconnected)
 	elif GameState.game_mode == "SPLIT_SCREEN":
@@ -618,6 +696,7 @@ func _spawn_racers() -> void:
 		var ai_n := clampi(GameState.custom_ai_count, 0, 5) if is_custom_mode else 5
 
 		for i in range(ai_n):
+			_report_load(0.83 + float(i) * 0.025, "PLACEMENT DES RIVAUX (%d/%d)…" % [i + 1, ai_n])
 			var spec: Dictionary = CarDatabase.get_car(rival_ids[i])
 			var ai := AICar.new()
 			ai.name = "RivalCar_%d" % i
@@ -629,6 +708,7 @@ func _spawn_racers() -> void:
 			add_child(ai)
 			ai.setup(track.path, track.spawn_transforms[i + 1], rival_lanes[i], spec["color"], spec["name"], player)
 			rivals.append(ai)
+			await get_tree().process_frame
 
 	var all_racers: Array = []
 	for hp in human_players:
@@ -643,9 +723,11 @@ func _spawn_racers() -> void:
 	for ai in rivals:
 		ai.all_cars_ref = all_racers
 
+	_report_load(0.96, "INITIALISATION DU HUD & RÉTROVISEUR…")
 	hud = RaceHUD.new()
 	hud.layer = 5
 	add_child(hud)
+	await get_tree().process_frame
 	if GameState.game_mode == "SPLIT_SCREEN":
 		hud.set_split_screen_minimal(true)
 	else:
@@ -701,7 +783,7 @@ func _on_in_race_joy_changed(device: int, connected: bool) -> void:
 
 func _on_hud_restart() -> void:
 	get_tree().paused = false
-	get_tree().reload_current_scene()
+	LoadingScreen.transition_to_scene("res://scenes/main.tscn")
 
 
 func _on_hud_garage() -> void:
@@ -709,7 +791,7 @@ func _on_hud_garage() -> void:
 	if NetworkManager.is_lan_active or NetworkManager.is_online_active:
 		NetworkManager.leave_session(false)
 	GameState.pending_menu_page = "garage"
-	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+	LoadingScreen.transition_to_scene("res://scenes/menu.tscn")
 
 
 func _on_hud_menu() -> void:
@@ -717,7 +799,7 @@ func _on_hud_menu() -> void:
 	if NetworkManager.is_lan_active or NetworkManager.is_online_active:
 		NetworkManager.leave_session(false)
 	GameState.pending_menu_page = ""
-	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+	LoadingScreen.transition_to_scene("res://scenes/menu.tscn")
 
 
 func _on_lan_remote_state(peer_id: int, state: Dictionary) -> void:
@@ -733,6 +815,15 @@ func _on_lan_remote_weapon(peer_id: int, weapon_type: String, origin: Vector3, i
 		"SHOCKWAVE": _on_shockwave(rc)
 		"LIGHTNING": _on_lightning(rc, player, is_rear)
 		"MINE": _on_mine_dropped(origin)
+		"REPAIR": _on_repair_triggered(rc)
+		"THUNDER": _on_thunder_triggered(rc)
+
+
+func _on_lan_remote_hit(_attacker_id: int, dmg: float, impulse: Vector3, spin: float, stun: float) -> void:
+	if is_instance_valid(player) and not race_is_finished:
+		player.take_weapon_hit(dmg, impulse, spin, stun)
+		if hud != null:
+			hud.flash_hit()
 
 
 func _on_local_sticker_selected(sticker_text: String) -> void:
@@ -794,7 +885,7 @@ func _update_tutorial(_delta: float) -> void:
 				countdown_sfx.pitch_scale = 1.5; countdown_sfx.play()
 				await get_tree().create_timer(2.6).timeout
 				if is_inside_tree():
-					get_tree().change_scene_to_file("res://scenes/menu.tscn")
+					LoadingScreen.transition_to_scene("res://scenes/menu.tscn")
 
 
 func _on_lan_player_left(peer_id: int, player_name: String) -> void:
@@ -817,7 +908,7 @@ func _on_lan_host_disconnected(reason: String) -> void:
 		hud.set_countdown_text(reason.to_upper(), Color(1.0, 0.30, 0.24))
 	await get_tree().create_timer(2.2).timeout
 	get_tree().paused = false
-	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+	LoadingScreen.transition_to_scene("res://scenes/menu.tscn")
 
 
 func _setup_split_screen_viewports() -> void:
@@ -1029,36 +1120,78 @@ func _on_player_race_finished() -> void:
 
 func _run_blur_start_countdown() -> void:
 	track.set_gantry_lights(3)
-	if not capture_preview_mode and capture_shot_path == "" and capture_aerial_path == "" and GameState.game_mode != "SPLIT_SCREEN" and is_instance_valid(player) and player.camera and track and track.path:
-		var t_spec: Dictionary = TrackDatabase.get_track(GameState.selected_track_id)
-		var curve := track.path.curve
-		var start_xf := curve.sample_baked_with_rotation(TrackBuilder.START_LINE_OFFSET + 8.0, true)
-		var fwd := -start_xf.basis.z.normalized()
-		var right := fwd.cross(Vector3.UP).normalized()
-		var fly_cam := Camera3D.new()
-		fly_cam.fov = 56.0
-		fly_cam.far = 1600.0
-		add_child(fly_cam)
-		var cam_start := start_xf.origin + right * 7.5 + fwd * 14.0 + Vector3(0.0, 6.2, 0.0)
-		var cam_end := player.camera.global_position
-		var look_start := player.global_position + fwd * 4.0 + Vector3(0.0, 0.9, 0.0)
-		var look_end := player.global_position - player.global_transform.basis.z * 6.0 + Vector3(0.0, 0.85, 0.0)
-		fly_cam.global_position = cam_start
-		fly_cam.look_at(look_start, Vector3.UP)
-		fly_cam.current = true
-		hud.set_countdown_text(str(t_spec.get("name", "LUZOR")).to_upper(), Color(0.95, 0.97, 1.0))
-		var fly_elapsed := 0.0
-		var fly_dur := 1.15
-		while fly_elapsed < fly_dur and is_inside_tree():
+	var t_spec_intro: Dictionary = TrackDatabase.get_track(GameState.selected_track_id)
+	var is_real_world_studio := (str(t_spec_intro.get("theme", "")) == "REAL_WORLD_STUDIO")
+	var is_net_race := (GameState.game_mode == "LAN" or GameState.game_mode == "ONLINE") and NetworkManager.is_multiplayer_active()
+
+	# Synchronized LAN start barrier: wait for all PCs to finish loading before 3-2-1-GO!
+	if is_net_race:
+		if hud != null:
+			hud.set_countdown_text("SYNCHRONISATION DES JOUEURS…", Color(0.133, 0.902, 0.290))
+		var synced := [false]
+		var on_sync := func() -> void: synced[0] = true
+		if not NetworkManager.sync_countdown_go.is_connected(on_sync):
+			NetworkManager.sync_countdown_go.connect(on_sync, CONNECT_ONE_SHOT)
+		NetworkManager.notify_race_scene_ready()
+		var wait_t := 0.0
+		while not synced[0] and wait_t < 9.0 and is_inside_tree():
 			await get_tree().process_frame
-			fly_elapsed += get_process_delta_time()
-			var u := smoothstep(0.0, 1.0, clampf(fly_elapsed / fly_dur, 0.0, 1.0))
-			fly_cam.global_position = cam_start.lerp(cam_end, u)
-			fly_cam.look_at(look_start.lerp(look_end, u), Vector3.UP)
-		if is_instance_valid(player) and player.camera:
-			player.camera.current = true
-		if is_instance_valid(fly_cam):
-			fly_cam.queue_free()
+			wait_t += get_process_delta_time()
+
+	if (not is_net_race) and (capture_intro_path != "" or (not capture_preview_mode and capture_shot_path == "" and capture_aerial_path == "")) and GameState.game_mode != "SPLIT_SCREEN" and is_instance_valid(player) and player.camera and track and track.path:
+		if is_real_world_studio:
+			if hud != null:
+				hud.visible = false
+			var DirectorScript = preload("res://scripts/track_studio/pre_race_director.gd")
+			var director: Node3D = DirectorScript.new()
+			add_child(director)
+			var junctions: Array[Dictionary] = []
+			if track.real_world_road_net != null:
+				junctions = track.real_world_road_net.get("secondary_junctions")
+			await director.call(
+				"play_intro",
+				track.path.curve,
+				player,
+				player.camera,
+				str(t_spec_intro.get("name", "PK8 — Douala")),
+				junctions,
+				capture_intro_path
+			)
+			if hud != null:
+				hud.visible = true
+			if capture_intro_path != "":
+				get_tree().quit(0)
+				return
+		else:
+			var t_spec: Dictionary = t_spec_intro
+			var curve := track.path.curve
+			var start_xf := curve.sample_baked_with_rotation(TrackBuilder.START_LINE_OFFSET + 8.0, true)
+			var fwd := -start_xf.basis.z.normalized()
+			var right := fwd.cross(Vector3.UP).normalized()
+			var fly_cam := Camera3D.new()
+			fly_cam.fov = 56.0
+			fly_cam.far = 1600.0
+			add_child(fly_cam)
+			var cam_start := start_xf.origin + right * 7.5 + fwd * 14.0 + Vector3(0.0, 6.2, 0.0)
+			var cam_end := player.camera.global_position
+			var look_start := player.global_position + fwd * 4.0 + Vector3(0.0, 0.9, 0.0)
+			var look_end := player.global_position - player.global_transform.basis.z * 6.0 + Vector3(0.0, 0.85, 0.0)
+			fly_cam.global_position = cam_start
+			fly_cam.look_at(look_start, Vector3.UP)
+			fly_cam.current = true
+			hud.set_countdown_text(str(t_spec.get("name", "LUZOR")).to_upper(), Color(0.95, 0.97, 1.0))
+			var fly_elapsed := 0.0
+			var fly_dur := 1.15
+			while fly_elapsed < fly_dur and is_inside_tree():
+				await get_tree().process_frame
+				fly_elapsed += get_process_delta_time()
+				var u := smoothstep(0.0, 1.0, clampf(fly_elapsed / fly_dur, 0.0, 1.0))
+				fly_cam.global_position = cam_start.lerp(cam_end, u)
+				fly_cam.look_at(look_start.lerp(look_end, u), Vector3.UP)
+			if is_instance_valid(player) and player.camera:
+				player.camera.current = true
+			if is_instance_valid(fly_cam):
+				fly_cam.queue_free()
 
 	hud.set_countdown_text("3", Color(1.0, 0.25, 0.20))
 	countdown_sfx.pitch_scale = 0.85
@@ -1097,6 +1230,158 @@ func _run_blur_start_countdown() -> void:
 # ==============================================================================
 # BLUR-GRADE COMBAT POWER-UP VFX & VEHICLE HIT REACTIONS
 # ==============================================================================
+
+func _on_thunder_triggered(caster: Node3D) -> void:
+	if caster == player and (GameState.game_mode == "LAN" or GameState.game_mode == "ONLINE") and NetworkManager.is_multiplayer_active():
+		NetworkManager.send_local_weapon_event("THUNDER", caster.global_position, false)
+	if track == null or track.path == null or track.path.curve == null:
+		return
+	var curve := track.path.curve
+	var total_len := curve.get_baked_length()
+	if total_len < 10.0:
+		return
+
+	# Find the current race leader (1st place) so Thunder drops right ahead of the leaders!
+	var leader: Node3D = caster
+	var best_score := -1.0
+	var all_c: Array[Node3D] = []
+	for hp in human_players:
+		if is_instance_valid(hp):
+			all_c.append(hp)
+	for rc in remote_cars.values():
+		if is_instance_valid(rc):
+			all_c.append(rc as Node3D)
+	for ai in rivals:
+		if is_instance_valid(ai):
+			all_c.append(ai)
+	for c in all_c:
+		var sc := _calc_race_progress(c, curve, total_len)
+		if sc > best_score:
+			best_score = sc
+			leader = c
+
+	var lead_s := curve.get_closest_offset(leader.global_position)
+	var lanes: Array[float] = [-4.2, 0.0, 4.2]
+	lanes.shuffle()
+
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+uniform float fade : hint_range(0.0, 1.0) = 1.0;
+void fragment() {
+	float f = pow(1.0 - abs(dot(NORMAL, VIEW)), 1.9);
+	float arc = sin(UV.y * 38.0 - TIME * 24.0) * sin(UV.x * 26.0 + TIME * 19.0);
+	float bolt = smoothstep(0.55, 0.96, abs(arc));
+	vec3 col = mix(vec3(0.18, 0.65, 1.0), vec3(0.85, 0.96, 1.0), clamp(f + bolt * 0.8, 0.0, 1.0));
+	ALBEDO = col * (2.6 + bolt * 2.8);
+	ALPHA = clamp((f * 0.72 + bolt * 0.55 + 0.08) * fade, 0.0, 0.92);
+}
+"""
+	for k in range(3):
+		var s_pos := fmod(lead_s + 30.0 + float(k) * 20.0, total_len)
+		var xf := curve.sample_baked_with_rotation(s_pos, true)
+		var wpos := xf.origin + xf.basis.x * lanes[k]
+
+		var root := Node3D.new()
+		root.position = wpos
+		add_child(root)
+
+		var dome := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = 3.4
+		sph.height = 6.2
+		sph.radial_segments = 24
+		sph.rings = 12
+		dome.mesh = sph
+		dome.position = Vector3(0.0, 1.8, 0.0)
+		dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var sm := ShaderMaterial.new()
+		sm.shader = sh
+		dome.material_override = sm
+		root.add_child(dome)
+
+		# Sky-to-asphalt crackling lightning column!
+		var bolt_col := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.22
+		cyl.bottom_radius = 0.65
+		cyl.height = 18.0
+		bolt_col.mesh = cyl
+		bolt_col.position = Vector3(0.0, 9.0, 0.0)
+		bolt_col.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bolt_col.material_override = sm
+		root.add_child(bolt_col)
+
+		if k == 1:
+			var light := OmniLight3D.new()
+			light.position = Vector3(0.0, 3.0, 0.0)
+			light.light_color = Color(0.32, 0.78, 1.0)
+			light.light_energy = 7.0
+			light.omni_range = 24.0
+			root.add_child(light)
+
+		active_thunder_domes.append({
+			"root": root,
+			"mat": sm,
+			"pos": wpos,
+			"caster": caster,
+			"age": 0.0,
+			"duration": 6.5,
+			"hit_cars": {},
+		})
+
+
+func _update_thunder_domes(delta: float) -> void:
+	if active_thunder_domes.is_empty():
+		return
+	var targets: Array[Node3D] = []
+	for hp in human_players:
+		if is_instance_valid(hp):
+			targets.append(hp)
+	for rc in remote_cars.values():
+		if is_instance_valid(rc):
+			targets.append(rc as Node3D)
+	for ai in rivals:
+		if is_instance_valid(ai):
+			targets.append(ai)
+
+	for i in range(active_thunder_domes.size() - 1, -1, -1):
+		var td: Dictionary = active_thunder_domes[i]
+		td["age"] = float(td["age"]) + delta
+		var age: float = float(td["age"])
+		var dur: float = float(td["duration"])
+		var root: Node3D = td["root"] as Node3D
+		var sm: ShaderMaterial = td["mat"] as ShaderMaterial
+		if age >= dur or not is_instance_valid(root):
+			if is_instance_valid(root):
+				root.queue_free()
+			active_thunder_domes.remove_at(i)
+			continue
+
+		# Pulse & fade out during last 1.0s
+		var fade := clampf((dur - age) / 1.0, 0.0, 1.0) if age > dur - 1.0 else 1.0
+		if sm != null:
+			sm.set_shader_parameter("fade", fade)
+
+		var pos: Vector3 = td["pos"]
+		var hit_map: Dictionary = td["hit_cars"]
+		for t in targets:
+			if hit_map.has(t):
+				continue
+			var d := Vector2(t.global_position.x - pos.x, t.global_position.z - pos.z).length()
+			if d <= 3.85:
+				hit_map[t] = true
+				var push := (t.global_position - pos)
+				push.y = 0.0
+				push = push.normalized() if push.length_squared() > 0.01 else Vector3.RIGHT
+				if t.has_method("take_weapon_hit"):
+					t.call("take_weapon_hit", 24.0, push * 7.5, 1.15, 0.85)
+				_spawn_impact_burst(t.global_position + Vector3(0.0, 0.8, 0.0), Color(0.35, 0.85, 1.0), 30, 12.0)
+				if t == player and hud != null:
+					hud.flash_hit()
+					hud.show_powerup_feedback("THUNDER")
+
 
 func _on_shockwave(caster: Node3D) -> void:
 	if caster == player and (GameState.game_mode == "LAN" or GameState.game_mode == "ONLINE") and NetworkManager.is_multiplayer_active():
@@ -1188,6 +1473,9 @@ func _update_shockwaves(delta: float) -> void:
 		var targets: Array[Node3D] = [player]
 		if is_instance_valid(player2):
 			targets.append(player2)
+		for rc in remote_cars.values():
+			if is_instance_valid(rc):
+				targets.append(rc as Node3D)
 		for ai in rivals:
 			if is_instance_valid(ai):
 				targets.append(ai)
@@ -1652,3 +1940,43 @@ func _cleanup_shockwave_nodes(dome, ring, flash) -> void:
 	if is_instance_valid(dome): dome.queue_free()
 	if is_instance_valid(ring): ring.queue_free()
 	if is_instance_valid(flash): flash.queue_free()
+
+
+func _on_repair_triggered(caster: Node3D) -> void:
+	if not is_instance_valid(caster):
+		return
+	if caster == player and (GameState.game_mode == "LAN" or GameState.game_mode == "ONLINE") and NetworkManager.is_multiplayer_active():
+		NetworkManager.send_local_weapon_event("REPAIR", caster.global_position, false)
+	# Crisp Electric Green healing pulse ring rising around the repaired car!
+	var ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 1.85
+	tor.outer_radius = 2.15
+	ring.mesh = tor
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(0.133, 0.902, 0.290, 0.90)
+	ring.material_override = mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	caster.add_child(ring)
+	ring.position = Vector3(0.0, 0.2, 0.0)
+
+	var flash := OmniLight3D.new()
+	flash.light_color = Color(0.133, 0.902, 0.290)
+	flash.light_energy = 5.5
+	flash.omni_range = 10.0
+	caster.add_child(flash)
+	flash.position = Vector3(0.0, 1.1, 0.0)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "position:y", 2.2, 0.55)
+	tw.tween_property(ring, "scale", Vector3(1.25, 1.25, 1.25), 0.55)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.55)
+	tw.tween_property(flash, "light_energy", 0.0, 0.55)
+	tw.chain().tween_callback(func() -> void:
+		if is_instance_valid(ring): ring.queue_free()
+		if is_instance_valid(flash): flash.queue_free()
+	)

@@ -4,6 +4,20 @@ class_name CareerDatabase
 # Modular LUZOR Career Campaign (GDD §2.4 — Events by City + Regional Boss Duels)
 const EVENTS := [
 	{
+		"id": "pk8_opening",
+		"chapter": "CHAPITRE 1 • DOUALA PK8",
+		"title": "Carrefour PK8 — Urbain",
+		"track_id": "pk8_douala",
+		"time_of_day": "SUNSET",
+		"is_boss": false,
+		"req_rank": 3,
+		"req_hits": 0,
+		"req_drift": 0.0,
+		"objective_text": "Terminer dans le Top 3 sur PK8 — Douala",
+		"reward_coins": 1800,
+		"reward_fans": 250,
+	},
+	{
 		"id": "douala_open",
 		"chapter": "CHAPITRE 1 • DOUALA",
 		"title": "Ouverture du Port",
@@ -63,8 +77,8 @@ const EVENTS := [
 		"id": "douala_boss",
 		"chapter": "DUEL BOSS • DOUALA",
 		"title": "Roi de Ndokoti (1v1)",
-		"track_id": "douala_port",
-		"time_of_day": "NIGHT",
+		"track_id": "pk8_douala",
+		"time_of_day": "SUNSET",
 		"is_boss": true,
 		"boss_name": "BOSS • NDOKOTI KING",
 		"boss_car_id": "kora_thunder_v8",

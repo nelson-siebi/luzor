@@ -56,19 +56,19 @@
 }
 
 :root {
-  --bg: #07090e;
-  --surface: #0e131d;
-  --surface-raised: #141b29;
-  --border: rgba(235, 242, 255, 0.11);
-  --border-strong: rgba(0, 212, 255, 0.45);
-  --text: #eef2f8;
-  --text-muted: #98a4b8;
-  --cyan: #00d4ff;
-  --cyan-ink: #03151d;
-  --amber: #ffb703;
+  --bg: #080a0e;
+  --surface: #141820;
+  --surface-raised: #1c222d;
+  --border: rgba(141, 153, 174, 0.22);
+  --border-strong: rgba(34, 230, 74, 0.55);
+  --text: #f2f5f8;
+  --text-muted: #8d99ae;
+  --cyan: #22e64a;
+  --cyan-ink: #06130a;
+  --amber: #f2f5f8;
   --danger: #ff4d5a;
-  --success: #1fd18b;
-  --radius: 12px;
+  --success: #22e64a;
+  --radius: 10px;
   --container: 1240px;
 }
 
@@ -232,19 +232,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .btn-primary:hover {
-  background: #3de0ff;
-  border-color: #3de0ff;
+  background: #3ef264;
+  border-color: #3ef264;
 }
 
 .btn-amber {
-  background: var(--amber);
-  color: #181002;
-  border-color: var(--amber);
+  background: var(--surface-raised);
+  color: var(--text);
+  border-color: rgba(242, 245, 248, 0.34);
 }
 
 .btn-amber:hover {
-  background: #ffc83b;
-  border-color: #ffc83b;
+  background: #252d3c;
+  border-color: var(--text);
 }
 
 .btn-sm {
@@ -476,7 +476,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   letter-spacing: 0.04em;
   border: 1px solid var(--border);
   color: var(--cyan);
-  background: rgba(0, 212, 255, 0.08);
+  background: rgba(34, 230, 74, 0.10);
 }
 
 .mode-preview {

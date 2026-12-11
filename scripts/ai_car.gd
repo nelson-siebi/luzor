@@ -75,13 +75,14 @@ func _ready() -> void:
 	add_child(visuals)
 
 	tag_label = Label3D.new()
-	tag_label.position = Vector3(0.0, 1.82, 0.0)
+	tag_label.position = Vector3(0.0, 2.05, 0.0)
 	tag_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag_label.pixel_size = 0.0042
+	tag_label.no_depth_test = true
+	tag_label.pixel_size = 0.0048
 	tag_label.font_size = 42
 	tag_label.outline_size = 10
-	tag_label.modulate = Color(0.92, 0.96, 1.0, 0.92)
-	tag_label.outline_modulate = Color(0.04, 0.06, 0.10, 0.9)
+	tag_label.modulate = Color(0.95, 0.98, 1.0, 0.96)
+	tag_label.outline_modulate = Color(0.02, 0.04, 0.08, 0.92)
 	add_child(tag_label)
 	_refresh_tag()
 
@@ -137,12 +138,12 @@ func _refresh_tag() -> void:
 		tag_label.text = "%s\n[ DÉTRUIT ! ]" % driver_name
 		tag_label.modulate = Color(1.0, 0.3, 0.25, 0.95)
 		return
-	var bars := int(ceil((health / 100.0) * 5.0))
+	var bars := clampi(int(ceil((health / 100.0) * 5.0)), 0, 5)
 	var bar_str := ""
 	for i in range(5):
-		bar_str += "■" if i < bars else "□"
+		bar_str += "▮" if i < bars else "▯"
 	tag_label.text = "%s\n%s" % [driver_name, bar_str]
-	tag_label.modulate = Color(0.35, 1.0, 0.55, 0.92) if health > 40.0 else Color(1.0, 0.55, 0.2, 0.95)
+	tag_label.modulate = Color(0.22, 0.98, 0.42, 0.96) if health > 50.0 else (Color(1.0, 0.78, 0.18, 0.96) if health > 25.0 else Color(1.0, 0.24, 0.22, 0.96))
 
 
 func _physics_process(delta: float) -> void:

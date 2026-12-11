@@ -41,8 +41,14 @@ Authentic, locally anchored arcade-combat racing (inspired by Douala coastal/har
 ## Brand Commitments
 
 - **Name**: LUZOR by NELSIUS STUDIO.
-- **Palette & Identity**: Deep night asphalt (`#070a10`), brushed carbon/glass surfaces, cyan telemetry accent (`#00d4ff`), racing amber/gold (`#ffb703`), crisp high-contrast automotive typography.
-- **Visual Authority**: Real in-game 3D renders and screenshots from LUZOR (`Douala Harbor`, `Savanna`, `Tokyo Night`, 8-car roster) — never generic AI templates, placeholder stock cars, or decorative neon clutter.
+- **Official Direction**: **Racing Cinematic** — realistic, high-contrast automotive craft without gratuitous neon clutter.
+- **Official Unified Palette (Godot + Web + Admin)**:
+  - **Night (`#080A0E`)**: Deep primary ground & cinematic vignette
+  - **Graphite (`#141820`)**: Smoked glass/carbon surfaces and controls
+  - **Electric (`#22E64A`)**: LUZOR electric green reserved strictly for primary actions, active/focus states, and performance indicators
+  - **Silver (`#F2F5F8`)**: High-contrast headings, telemetry figures, and active labels
+  - **Steel (`#8D99AE`)**: Secondary copy and crisp 1px structural borders
+- **Visual Authority**: Real in-game 3D renders and captures from LUZOR (`Douala Harbor`, `Savane du Nord`, `Tokyo Néon`, 8-car roster) — never generic AI templates or placeholder stock cars.
 
 ## Evidence on Hand
 

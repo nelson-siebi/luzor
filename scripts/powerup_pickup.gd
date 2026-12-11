@@ -8,15 +8,17 @@ class_name PowerupPickup
 # - 3D glowing text banner readable from 160m away
 # - Wide tarmac aura with dynamic colored lighting
 
-@export_enum("NITRO", "SHIELD", "SHOCKWAVE", "LIGHTNING", "MINE") var powerup_type: String = "NITRO"
-@export var respawn_time: float = 4.5
+@export_enum("NITRO", "SHIELD", "SHOCKWAVE", "LIGHTNING", "MINE", "REPAIR", "THUNDER") var powerup_type: String = "NITRO"
+@export var respawn_time: float = 5.5
 
 static var _icon_shader: Shader
 static var _beam_shader: Shader
 
 var holder: Node3D
 var core: Node3D
+var beam: MeshInstance3D
 var ring: MeshInstance3D
+var ring_mat: StandardMaterial3D
 var light: OmniLight3D
 var label: Label3D
 var is_active: bool = true
@@ -27,19 +29,23 @@ static func display_name(t: String) -> String:
 	match t:
 		"NITRO": return "NITRO"
 		"SHIELD": return "BOUCLIER"
-		"SHOCKWAVE": return "ONDE DE CHOC"
+		"SHOCKWAVE": return "BARGE 360°"
 		"LIGHTNING": return "ÉCLAIR"
 		"MINE": return "MINE"
+		"REPAIR": return "RÉPARATION"
+		"THUNDER": return "TONNERRE"
 	return ""
 
 
 static func type_color(t: String) -> Color:
 	match t:
 		"NITRO": return Color(1.0, 0.42, 0.05)       # Fiery Neon Orange
-		"SHIELD": return Color(0.08, 1.0, 0.45)       # Vivid Emerald Green
+		"SHIELD": return Color(0.10, 0.85, 0.95)      # Protective Ice Cyan-Green
 		"SHOCKWAVE": return Color(0.85, 0.18, 1.0)    # Electric Royal Violet
-		"LIGHTNING": return Color(0.10, 0.90, 1.0)    # High-Voltage Cyan
+		"LIGHTNING": return Color(0.18, 0.72, 1.0)    # High-Voltage Electric Blue
 		"MINE": return Color(1.0, 0.15, 0.22)         # Danger Hazard Red
+		"REPAIR": return Color(0.133, 0.902, 0.290)   # LUZOR Electric Repair Green
+		"THUNDER": return Color(0.32, 0.82, 1.0)      # Storm Lightning Sky-Blue
 	return Color(0.75, 0.85, 1.0)
 
 
@@ -50,6 +56,8 @@ static func glyph_id(t: String) -> int:
 		"SHIELD": return 3
 		"LIGHTNING": return 4
 		"MINE": return 5
+		"REPAIR": return 6
+		"THUNDER": return 4
 	return 0
 
 
@@ -70,7 +78,7 @@ func _ready() -> void:
 	add_child(holder)
 
 	# 1. Sleek Blur-style luminous vertical aura (clean, never cartoonish!)
-	var beam := MeshInstance3D.new()
+	beam = MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.08
 	cyl.bottom_radius = 0.52
@@ -93,12 +101,12 @@ func _ready() -> void:
 	tor.outer_radius = 1.95
 	ring.mesh = tor
 	ring.position = Vector3(0, -0.85, 0)
-	var rmat := StandardMaterial3D.new()
-	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	rmat.albedo_color = Color(color.r, color.g, color.b, 0.85)
-	ring.material_override = rmat
+	ring_mat = StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ring_mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
+	ring.material_override = ring_mat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
 
@@ -253,6 +261,24 @@ func _build_core(t: String, color: Color) -> Node3D:
 			glow.mesh = gs
 			glow.material_override = mat
 			root.add_child(glow)
+		"REPAIR":
+			# Iconic Blur Mechanic Wrench + Repair Cross (Emerald Electric Green)
+			var handle := MeshInstance3D.new()
+			var hb := BoxMesh.new()
+			hb.size = Vector3(0.24, 1.35, 0.20)
+			handle.mesh = hb
+			handle.rotation_degrees = Vector3(0.0, 0.0, 38.0)
+			handle.material_override = mat
+			root.add_child(handle)
+
+			var cross_h := MeshInstance3D.new()
+			var cb := BoxMesh.new()
+			cb.size = Vector3(0.88, 0.24, 0.20)
+			cross_h.mesh = cb
+			cross_h.rotation_degrees = Vector3(0.0, 0.0, 38.0)
+			cross_h.position = Vector3(-0.36, 0.44, 0.0)
+			cross_h.material_override = mat
+			root.add_child(cross_h)
 
 	return root
 
@@ -283,7 +309,11 @@ func _on_body_entered(body: Node3D) -> void:
 		if is_instance_valid(holder) and is_instance_valid(ring) and is_instance_valid(light):
 			holder.scale = Vector3(0.01, 0.01, 0.01)
 			holder.visible = true
-			ring.visible = true
+			if is_instance_valid(beam):
+				beam.visible = true
+			var col := type_color(powerup_type)
+			if ring_mat != null:
+				ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.85)
 			var tw2 := create_tween()
 			tw2.set_parallel(true)
 			tw2.tween_property(holder, "scale", Vector3.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -294,8 +324,11 @@ func _on_body_entered(body: Node3D) -> void:
 func _hide_pickup_visuals() -> void:
 	if is_instance_valid(holder):
 		holder.visible = false
-	if is_instance_valid(ring):
-		ring.visible = false
+	if is_instance_valid(beam):
+		beam.visible = false
+	# Keep a dimmed recharging pad ring on the tarmac so players see it is on cooldown!
+	if ring_mat != null:
+		ring_mat.albedo_color = Color(0.45, 0.50, 0.58, 0.24)
 	if is_instance_valid(light):
 		light.light_energy = 0.0
 

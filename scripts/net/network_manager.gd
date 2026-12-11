@@ -20,6 +20,8 @@ signal race_launch_requested()
 signal remote_state_received(peer_id: int, state: Dictionary)
 signal remote_weapon_received(peer_id: int, weapon_type: String, origin: Vector3, is_rear: bool)
 signal remote_sticker_received(peer_id: int, player_name: String, sticker_text: String)
+signal remote_hit_received(attacker_id: int, dmg: float, impulse: Vector3, spin: float, stun: float)
+signal sync_countdown_go()
 
 var is_lan_active: bool = false
 var is_online_active: bool = false
@@ -53,6 +55,10 @@ var _ws: WebSocketPeer = null
 var _ws_pending_action: Dictionary = {}
 var _ws_ping_timer: float = 0.0
 var _ws_was_open: bool = false
+var _lan_join_timeout: float = 0.0
+var _lan_join_target_ip: String = ""
+var _race_ready_peers: Dictionary = {}
+var _sync_go_sent: bool = false
 
 
 func _ready() -> void:
@@ -77,6 +83,8 @@ func _process(delta: float) -> void:
 		while _udp_listener.get_available_packet_count() > 0:
 			var pkt := _udp_listener.get_packet()
 			var sender_ip := _udp_listener.get_packet_ip()
+			if sender_ip.begins_with("::ffff:"):
+				sender_ip = sender_ip.substr(7)
 			var txt := pkt.get_string_from_utf8()
 			var parsed = JSON.parse_string(txt)
 			if parsed is Dictionary and str(parsed.get("game", "")) == "LUZOR":
@@ -102,6 +110,14 @@ func _process(delta: float) -> void:
 
 		if changed:
 			emit_signal("lan_hosts_updated", get_discovered_hosts_list())
+
+	# 2b. Fast LAN ENet Join Timeout (7.5s instead of 30s silent hang!)
+	if _lan_join_timeout > 0.0 and is_lan_active and not is_host:
+		_lan_join_timeout -= delta
+		if _lan_join_timeout <= 0.0:
+			var failed_ip := _lan_join_target_ip
+			leave_session(false)
+			emit_signal("connection_error", "Délai dépassé vers %s:%d — Cliquez sur « DÉBLOQUER LAN (1 CLIC) » sur le PC Hôte." % [failed_ip, GAME_PORT])
 
 	# 3. Online WebSocket Relay Poll + RTT Ping Measurement
 	if _ws != null:
@@ -180,6 +196,30 @@ func get_discovered_hosts_list() -> Array[Dictionary]:
 	return arr
 
 
+func request_windows_lan_firewall_unlock() -> bool:
+	if OS.has_feature("web") or OS.get_name() != "Windows":
+		return false
+	# Write a clean .bat helper in user:// so netsh double-quotes are NEVER mangled by PowerShell!
+	var exe_path := OS.get_executable_path().replace("/", "\\")
+	var bat_user_path := ProjectSettings.globalize_path("user://unlock_luzor_lan.bat").replace("/", "\\")
+	var bat_lines := [
+		"@echo off",
+		"netsh advfirewall firewall delete rule name=\"LUZOR LAN\" >nul 2>&1",
+		"netsh advfirewall firewall delete rule name=\"LUZOR LAN App\" >nul 2>&1",
+		"netsh advfirewall firewall add rule name=\"LUZOR LAN\" dir=in action=allow protocol=UDP localport=47777-47778 profile=any >nul",
+		"netsh advfirewall firewall add rule name=\"LUZOR LAN\" dir=out action=allow protocol=UDP localport=47777-47778 profile=any >nul",
+		"netsh advfirewall firewall add rule name=\"LUZOR LAN App\" dir=in action=allow program=\"%s\" profile=any >nul" % exe_path,
+	]
+	var f := FileAccess.open(bat_user_path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string("\r\n".join(bat_lines) + "\r\n")
+	f.close()
+	var ps_cmd := "Start-Process -FilePath '%s' -Verb RunAs -WindowStyle Hidden" % bat_user_path.replace("'", "''")
+	var pid := OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd])
+	return pid >= 0
+
+
 func host_lan_game() -> bool:
 	if OS.has_feature("web"):
 		emit_signal("connection_error", "Le mode LAN UDP n'est pas disponible sur navigateur Web. Utilisez le mode EN LIGNE (ONLINE).")
@@ -188,6 +228,7 @@ func host_lan_game() -> bool:
 	stop_lan_discovery()
 
 	var peer := ENetMultiplayerPeer.new()
+	peer.set_bind_ip("0.0.0.0")
 	var err := peer.create_server(GAME_PORT, MAX_PLAYERS - 1)
 	if err != OK:
 		emit_signal("connection_error", "Impossible d'héberger sur le port %d (déjà utilisé)." % GAME_PORT)
@@ -223,16 +264,21 @@ func join_lan_game(host_ip: String, port: int = GAME_PORT) -> bool:
 	leave_session(false)
 	stop_lan_discovery()
 
+	var clean_ip := host_ip.strip_edges()
+	if clean_ip.begins_with("::ffff:"):
+		clean_ip = clean_ip.substr(7)
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(host_ip, port)
+	var err := peer.create_client(clean_ip, port)
 	if err != OK:
-		emit_signal("connection_error", "Impossible de se connecter à %s." % host_ip)
+		emit_signal("connection_error", "Impossible de se connecter à %s." % clean_ip)
 		return false
 
 	multiplayer.multiplayer_peer = peer
 	is_lan_active = true
 	is_host = false
 	in_race = false
+	_lan_join_target_ip = clean_ip
+	_lan_join_timeout = 7.5
 	players.clear()
 	return true
 
@@ -513,26 +559,69 @@ func get_my_spawn_slot() -> int:
 	return 0
 
 
-func send_local_car_state(pos: Vector3, yaw: float, spd: float, steer: float, drifting: bool, hp: float, shield_on: bool, nitro_on: bool, lap: int) -> void:
+func notify_race_scene_ready() -> void:
+	if not is_lan_active or multiplayer.multiplayer_peer == null:
+		emit_signal("sync_countdown_go")
+		return
+	var my_id := get_my_peer_id()
+	if is_host:
+		_race_ready_peers[my_id] = true
+		_check_all_race_ready()
+	else:
+		_rpc_client_race_ready.rpc_id(1)
+
+
+func _check_all_race_ready() -> void:
+	if not is_host or _sync_go_sent:
+		return
+	for pid in players.keys():
+		if not _race_ready_peers.has(int(pid)):
+			return
+	_sync_go_sent = true
+	_rpc_begin_sync_countdown.rpc()
+
+
+func send_local_car_state(pos: Vector3, vel: Vector3, yaw: float, spd: float, steer: float, drifting: bool, braking: bool, hp: float, shield_on: bool, nitro_on: bool, active_pwr: String, lap: int) -> void:
 	if not in_race or not is_multiplayer_active():
 		return
 	if is_online_active:
 		_send_ws_json({
 			"type": "CAR_STATE",
 			"pos": [snappedf(pos.x, 0.02), snappedf(pos.y, 0.02), snappedf(pos.z, 0.02)],
+			"vel": [snappedf(vel.x, 0.05), snappedf(vel.y, 0.05), snappedf(vel.z, 0.05)],
 			"yaw": snappedf(yaw, 0.005),
 			"speed": snappedf(spd, 0.05),
 			"steer": snappedf(steer, 0.02),
 			"drifting": drifting,
+			"braking": braking,
 			"hp": snappedf(hp, 0.5),
 			"shield": shield_on,
 			"nitro": nitro_on,
+			"pwr": active_pwr,
 			"lap": lap,
 		})
 		return
 	if multiplayer.multiplayer_peer == null:
 		return
-	_rpc_car_state.rpc(pos, yaw, spd, steer, drifting, hp, shield_on, nitro_on, lap)
+	_rpc_car_state.rpc(pos, vel, yaw, spd, steer, drifting, braking, hp, shield_on, nitro_on, active_pwr, lap)
+
+
+func send_player_hit(target_peer_id: int, dmg: float, impulse: Vector3, spin: float, stun: float) -> void:
+	if not in_race or not is_multiplayer_active() or target_peer_id <= 0:
+		return
+	if is_online_active:
+		_send_ws_json({
+			"type": "HIT",
+			"target": target_peer_id,
+			"dmg": snappedf(dmg, 0.5),
+			"impulse": [snappedf(impulse.x, 0.05), snappedf(impulse.y, 0.05), snappedf(impulse.z, 0.05)],
+			"spin": snappedf(spin, 0.05),
+			"stun": snappedf(stun, 0.05),
+		})
+		return
+	if multiplayer.multiplayer_peer == null:
+		return
+	_rpc_player_hit.rpc_id(target_peer_id, dmg, impulse, spin, stun)
 
 
 func send_local_weapon_event(weapon_type: String, origin: Vector3, is_rear: bool) -> void:
@@ -574,10 +663,18 @@ func _make_local_player_dict(slot_idx: int) -> Dictionary:
 
 
 func get_local_lan_ip() -> String:
+	var fallback := "127.0.0.1"
 	for addr in IP.get_local_addresses():
-		if addr.begins_with("192.168.") or addr.begins_with("10.") or addr.begins_with("172."):
+		if addr.find(":") != -1 or addr.begins_with("127.") or addr.begins_with("169.254."):
+			continue
+		# Skip VirtualBox Host-Only (192.168.56.x) when picking primary Wi-Fi/Ethernet LAN IP
+		if addr.begins_with("192.168.") and not addr.begins_with("192.168.56."):
 			return addr
-	return "127.0.0.1"
+		if addr.begins_with("10.") and fallback == "127.0.0.1":
+			fallback = addr
+		elif addr.begins_with("172.") and fallback == "127.0.0.1":
+			fallback = addr
+	return fallback
 
 
 func _send_lan_beacon() -> void:
@@ -657,14 +754,17 @@ func _on_peer_disconnected(peer_id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
+	_lan_join_timeout = 0.0
 	var my_info := _make_local_player_dict(1)
 	_rpc_register_player.rpc_id(1, my_info)
 	emit_signal("connected_to_lobby")
 
 
 func _on_connection_failed() -> void:
+	_lan_join_timeout = 0.0
+	var failed_ip := _lan_join_target_ip
 	leave_session(false)
-	emit_signal("connection_error", "Connexion échouée : salon introuvable ou délai dépassé.")
+	emit_signal("connection_error", "Connexion LAN refusée vers %s:%d — Vérifiez le Pare-feu Windows du PC Hôte (UDP 47777)." % [failed_ip, GAME_PORT])
 
 
 func _on_server_disconnected() -> void:
@@ -718,6 +818,8 @@ func _rpc_sync_lobby(p_dict: Dictionary, cfg: Dictionary) -> void:
 func _rpc_start_race(cfg: Dictionary) -> void:
 	session_config = cfg
 	in_race = true
+	_race_ready_peers.clear()
+	_sync_go_sent = false
 	GameState.game_mode = "LAN"
 	GameState.selected_track_id = str(cfg.get("track_id", "douala_port"))
 	GameState.selected_time_of_day = str(cfg.get("time_of_day", "DAY"))
@@ -728,22 +830,45 @@ func _rpc_start_race(cfg: Dictionary) -> void:
 	emit_signal("race_launch_requested")
 
 
+@rpc("any_peer", "reliable")
+func _rpc_client_race_ready() -> void:
+	if not is_host:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	_race_ready_peers[sender] = true
+	_check_all_race_ready()
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_begin_sync_countdown() -> void:
+	emit_signal("sync_countdown_go")
+
+
 @rpc("any_peer", "unreliable_ordered")
-func _rpc_car_state(pos: Vector3, yaw: float, spd: float, steer: float, drifting: bool, hp: float, shield_on: bool, nitro_on: bool, lap: int) -> void:
+func _rpc_car_state(pos: Vector3, vel: Vector3, yaw: float, spd: float, steer: float, drifting: bool, braking: bool, hp: float, shield_on: bool, nitro_on: bool, active_pwr: String, lap: int) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if sender == get_my_peer_id():
 		return
 	emit_signal("remote_state_received", sender, {
 		"pos": pos,
+		"vel": vel,
 		"yaw": yaw,
 		"speed": spd,
 		"steer": steer,
 		"drifting": drifting,
+		"braking": braking,
 		"hp": hp,
 		"shield": shield_on,
 		"nitro": nitro_on,
+		"pwr": active_pwr,
 		"lap": lap,
 	})
+
+
+@rpc("any_peer", "reliable")
+func _rpc_player_hit(dmg: float, impulse: Vector3, spin: float, stun: float) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	emit_signal("remote_hit_received", sender, dmg, impulse, spin, stun)
 
 
 @rpc("any_peer", "reliable")

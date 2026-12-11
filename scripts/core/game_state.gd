@@ -33,6 +33,7 @@ var sfx_volume: float = 0.90
 var steer_assist: bool = false
 var steer_sensitivity: float = 1.0 # 0.75 (Douce), 1.0 (Normale), 1.25 (Nerveuse)
 var graphics_quality: String = "HIGH" # "AUTO", "LOW", "MEDIUM", "HIGH"
+var camera_mode: int = 1 # 0 = INTÉRIEUR (Cockpit + Mains), 1 = NORMALE (Proche), 2 = ÉLOIGNÉE
 var adaptive_tier: String = "HIGH"
 var _fps_low_timer: float = 0.0
 var _fps_high_timer: float = 0.0
@@ -207,16 +208,32 @@ func get_effective_car_spec(car_id: String) -> Dictionary:
 	return base
 
 
+func is_integrated_gpu() -> bool:
+	var adapter := RenderingServer.get_video_adapter_name().to_lower()
+	return ("intel" in adapter) or ("hd graphics" in adapter) or ("uhd" in adapter) or ("iris" in adapter) or ("vega" in adapter) or ("llvmpipe" in adapter) or ("webkit" in adapter) or ("swiftshader" in adapter)
+
+
 func apply_graphics_to_env(env: Environment, sun: DirectionalLight3D = null, vp: Viewport = null) -> void:
 	if env == null:
 		return
 	var is_web := OS.has_feature("web")
+	var is_igpu := is_integrated_gpu()
 	var eff := adaptive_tier if graphics_quality == "AUTO" else graphics_quality
 	# Native Godot 4.6 AgX Tonemapping for authentic AAA filmic highlights!
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	if vp != null and not is_web:
-		# Keep crisp native 100% resolution in HIGH & MEDIUM on PC; only downscale in explicit LOW
-		vp.scaling_3d_scale = 0.85 if eff == "LOW" else 1.0
+		if eff == "LOW":
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+			vp.scaling_3d_scale = 0.67
+			vp.fsr_sharpness = 0.25
+		elif eff == "MEDIUM" and is_igpu:
+			# FSR 1.0 at 78% cuts Intel HD 620 pixel-shading cost by ~40% while staying razor-sharp!
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+			vp.scaling_3d_scale = 0.78
+			vp.fsr_sharpness = 0.25
+		else:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			vp.scaling_3d_scale = 1.0
 	match eff:
 		"LOW":
 			env.glow_enabled = false
@@ -227,22 +244,25 @@ func apply_graphics_to_env(env: Environment, sun: DirectionalLight3D = null, vp:
 				sun.shadow_enabled = false
 		"HIGH":
 			env.glow_enabled = true
-			env.ssao_enabled = not is_web
+			env.ssao_enabled = (not is_web) and (not is_igpu)
 			env.ssao_radius = 1.6
 			env.ssao_intensity = 1.2
 			env.ssr_enabled = false
 			env.fog_enabled = true
 			if sun:
 				sun.shadow_enabled = true
-				sun.directional_shadow_max_distance = 195.0
-		_: # MEDIUM (balanced default for Intel HD 620, Web & mobile)
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if not is_igpu else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				sun.directional_shadow_max_distance = 175.0 if not is_igpu else 125.0
+		_: # MEDIUM (smooth realistic default for Intel HD 620, Web & mobile)
 			env.glow_enabled = true
 			env.ssao_enabled = false
 			env.ssr_enabled = false
 			env.fog_enabled = true
 			if sun:
 				sun.shadow_enabled = true
-				sun.directional_shadow_max_distance = 150.0
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				sun.directional_shadow_blend_splits = false
+				sun.directional_shadow_max_distance = 115.0
 
 
 func tick_adaptive_quality(delta: float, vp: Viewport, env: Environment, sun: DirectionalLight3D) -> void:
@@ -251,22 +271,23 @@ func tick_adaptive_quality(delta: float, vp: Viewport, env: Environment, sun: Di
 	var fps := Engine.get_frames_per_second()
 	if fps <= 0.0:
 		return
-	# Gentle hysteresis: never drop visual realism during brief shader/load dips
-	if fps < 24.0:
+	var max_auto := "MEDIUM" if (OS.has_feature("web") or is_integrated_gpu()) else "HIGH"
+	# Fast drop if stuttering (< 28 FPS), gentle climb up to max_auto
+	if fps < 28.0:
 		_fps_low_timer += delta
 		_fps_high_timer = 0.0
-		if _fps_low_timer >= 5.0:
+		if _fps_low_timer >= 2.5:
 			_fps_low_timer = 0.0
 			var next_t := "MEDIUM" if adaptive_tier == "HIGH" else "LOW"
 			if next_t != adaptive_tier:
 				adaptive_tier = next_t
 				apply_graphics_to_env(env, sun, vp)
-	elif fps >= 50.0:
+	elif fps >= 50.0 and adaptive_tier != max_auto:
 		_fps_high_timer += delta
 		_fps_low_timer = 0.0
-		if _fps_high_timer >= 3.0:
+		if _fps_high_timer >= 4.0:
 			_fps_high_timer = 0.0
-			var next_t := "MEDIUM" if adaptive_tier == "LOW" else "HIGH"
+			var next_t := "MEDIUM" if adaptive_tier == "LOW" else max_auto
 			if next_t != adaptive_tier:
 				adaptive_tier = next_t
 				apply_graphics_to_env(env, sun, vp)
@@ -426,6 +447,7 @@ func save_profile() -> void:
 		"steer_assist": steer_assist,
 		"steer_sensitivity": steer_sensitivity,
 		"graphics_quality": graphics_quality,
+		"camera_mode": camera_mode,
 		"fullscreen": fullscreen,
 		"speed_fx_enabled": speed_fx_enabled,
 		"tutorial_completed": tutorial_completed,
@@ -603,6 +625,7 @@ func load_profile() -> void:
 	steer_assist = bool(d.get("steer_assist", steer_assist))
 	steer_sensitivity = float(d.get("steer_sensitivity", steer_sensitivity))
 	graphics_quality = str(d.get("graphics_quality", graphics_quality))
+	camera_mode = clampi(int(d.get("camera_mode", camera_mode)), 0, 2)
 	fullscreen = bool(d.get("fullscreen", fullscreen))
 	speed_fx_enabled = bool(d.get("speed_fx_enabled", speed_fx_enabled))
 	tutorial_completed = bool(d.get("tutorial_completed", tutorial_completed))

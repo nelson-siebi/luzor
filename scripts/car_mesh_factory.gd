@@ -3,9 +3,30 @@ class_name CarMeshFactory
 
 const SPORT_CAR_GLB := "res://assets/car/sport_car.glb"
 const CAR_SHADOW_TEX := preload("res://assets/textures/car_shadow.png")
+const DRIVER_RIG_SCRIPT := preload("res://scripts/track_studio/driver_cockpit_rig.gd")
+const PAINT_SHADER := preload("res://assets/shaders/car_paint_aaa.gdshader")
+
+static var _scene_cache: Dictionary = {}
+static var _flare_mat_cache: ShaderMaterial = null
+static var _shield_mat_cache: ShaderMaterial = null
+static var _nitro_mat_cache: ShaderMaterial = null
+static var _icon_shader_cache: Shader = null
+static var _shadow_mat_cache: StandardMaterial3D = null
+static var _glass_mat_cache: StandardMaterial3D = null
+static var _chrome_mat_cache: StandardMaterial3D = null
+static var _tire_mat_cache: StandardMaterial3D = null
 
 
-static func build_car_visuals(paint_color: Color, is_player: bool = true, model_path: String = SPORT_CAR_GLB) -> Dictionary:
+static func _get_cached_scene(path: String) -> PackedScene:
+	if _scene_cache.has(path):
+		return _scene_cache[path] as PackedScene
+	var sc := load(path) as PackedScene
+	if sc != null:
+		_scene_cache[path] = sc
+	return sc
+
+
+static func build_car_visuals(paint_color: Color, is_player: bool = true, model_path: String = SPORT_CAR_GLB, lightweight: bool = false) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "CarVisuals"
 
@@ -14,10 +35,10 @@ static func build_car_visuals(paint_color: Color, is_player: bool = true, model_
 	var brake_mats: Array[StandardMaterial3D] = []
 
 	var chosen_path := model_path if (model_path != "" and ResourceLoader.exists(model_path)) else SPORT_CAR_GLB
-	var scene: PackedScene = load(chosen_path) as PackedScene
+	var scene: PackedScene = _get_cached_scene(chosen_path)
 	if scene == null and chosen_path != SPORT_CAR_GLB:
 		chosen_path = SPORT_CAR_GLB
-		scene = load(SPORT_CAR_GLB) as PackedScene
+		scene = _get_cached_scene(SPORT_CAR_GLB)
 	if scene != null:
 			var model: Node3D = scene.instantiate()
 			model.name = "SportCarModel"
@@ -43,6 +64,11 @@ static func build_car_visuals(paint_color: Color, is_player: bool = true, model_
 						model.rotation_degrees.y += 90.0
 						aabb = _compute_local_aabb(wrapper, meshes)
 						sz = aabb.size
+					# HeyFiles 3D GLBs are authored facing +Z; flip 180° so front faces Godot forward (-Z)
+					if "acura_nsx" in chosen_path or "aston_vanquish" in chosen_path or "bac_mono" in chosen_path or "mercedes_gls63" in chosen_path or "porsche_356" in chosen_path:
+						model.rotation_degrees.y += 180.0
+						aabb = _compute_local_aabb(wrapper, meshes)
+						sz = aabb.size
 					var max_len := maxf(0.1, maxf(sz.x, sz.z))
 					var scale_f := 4.45 / max_len
 					model.scale = Vector3.ONE * scale_f
@@ -52,24 +78,62 @@ static func build_car_visuals(paint_color: Color, is_player: bool = true, model_
 				root.add_child(wrapper)
 			_enhance_materials_and_wheels(model, paint_color, wheel_pivots, steer_pivots, brake_mats)
 
-	# Realistic brake light glow
-	var brake_omni_l := OmniLight3D.new()
-	brake_omni_l.position = Vector3(-0.68, 0.72, 2.05)
-	brake_omni_l.light_color = Color(1.0, 0.08, 0.04)
-	brake_omni_l.light_energy = 0.0
-	brake_omni_l.omni_range = 3.2
-	root.add_child(brake_omni_l)
+	# Grounded soft contact shadow decal under chassis (anchors tires & chassis weight to asphalt)
+	var shadow_quad := MeshInstance3D.new()
+	var sq := PlaneMesh.new()
+	sq.size = Vector2(2.45, 4.85)
+	shadow_quad.mesh = sq
+	shadow_quad.position = Vector3(0, 0.018, 0.04)
+	shadow_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _shadow_mat_cache == null:
+		_shadow_mat_cache = StandardMaterial3D.new()
+		_shadow_mat_cache.albedo_texture = CAR_SHADOW_TEX
+		_shadow_mat_cache.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shadow_mat_cache.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shadow_mat_cache.albedo_color = Color(0, 0, 0, 0.86)
+	shadow_quad.material_override = _shadow_mat_cache
+	root.add_child(shadow_quad)
 
-	var brake_omni_r := OmniLight3D.new()
-	brake_omni_r.position = Vector3(0.68, 0.72, 2.05)
-	brake_omni_r.light_color = Color(1.0, 0.08, 0.04)
-	brake_omni_r.light_energy = 0.0
-	brake_omni_r.omni_range = 3.2
-	root.add_child(brake_omni_r)
+	if lightweight:
+		return {
+			"root": root,
+			"wheel_pivots": wheel_pivots,
+			"steer_pivots": steer_pivots,
+			"brake_mats": brake_mats,
+			"brake_lights": [],
+			"shield": null,
+			"nitro_glow": null,
+			"drift_particles": null,
+			"wall_sparks": null,
+			"damage_smoke": null,
+			"bumper_slots": [],
+			"bumper_mats": [],
+			"bumper_label": null,
+			"driver_rig": null,
+		}
 
-	# Iconic Blur horizontal crimson tail-light lens flare streaks!
-	var flare_shader := Shader.new()
-	flare_shader.code = """
+	# Realistic brake light glow (player car only — saves 10 dynamic OmniLight3Ds on AI/traffic!)
+	var brake_lights_arr: Array = []
+	if is_player:
+		var brake_omni_l := OmniLight3D.new()
+		brake_omni_l.position = Vector3(-0.68, 0.72, 2.05)
+		brake_omni_l.light_color = Color(1.0, 0.08, 0.04)
+		brake_omni_l.light_energy = 0.0
+		brake_omni_l.omni_range = 3.2
+		root.add_child(brake_omni_l)
+
+		var brake_omni_r := OmniLight3D.new()
+		brake_omni_r.position = Vector3(0.68, 0.72, 2.05)
+		brake_omni_r.light_color = Color(1.0, 0.08, 0.04)
+		brake_omni_r.light_energy = 0.0
+		brake_omni_r.omni_range = 3.2
+		root.add_child(brake_omni_r)
+		brake_lights_arr = [brake_omni_l, brake_omni_r]
+
+	# Iconic Blur horizontal crimson tail-light lens flare streaks (cached shader/material)
+	if _flare_mat_cache == null:
+		var flare_shader := Shader.new()
+		flare_shader.code = """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 void fragment() {
@@ -80,33 +144,34 @@ void fragment() {
 	ALPHA = clamp(h_streak * 0.72 + core * 0.85, 0.0, 1.0);
 }
 """
-	var flare_mat := ShaderMaterial.new()
-	flare_mat.shader = flare_shader
+		_flare_mat_cache = ShaderMaterial.new()
+		_flare_mat_cache.shader = flare_shader
 	for fx: float in [-0.66, 0.66]:
 		var fq := MeshInstance3D.new()
 		var qm := QuadMesh.new()
 		qm.size = Vector2(1.45, 0.24)
 		fq.mesh = qm
 		fq.position = Vector3(fx, 0.74, 2.26)
-		fq.material_override = flare_mat
+		fq.material_override = _flare_mat_cache
 		fq.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(fq)
 
-	# BLUR-GRADE CRYSTAL-CLEAR FRESNEL ENERGY SHIELD (100% transparent center, glowing rim only!)
+	# BLUR-GRADE CRYSTAL-CLEAR FRESNEL ENERGY SHIELD (cached shader/material)
 	var shield := MeshInstance3D.new()
 	var sh_sph := SphereMesh.new()
 	sh_sph.radius = 1.42
 	sh_sph.height = 2.84
-	sh_sph.radial_segments = 40
-	sh_sph.rings = 20
+	sh_sph.radial_segments = 24
+	sh_sph.rings = 12
 	shield.mesh = sh_sph
 	shield.position = Vector3(0, 0.70, 0.0)
-	shield.scale = Vector3(0.95, 0.68, 1.88) # Sleek aerodynamic ellipsoid, zero pole seams at back!
+	shield.scale = Vector3(0.95, 0.68, 1.88)
 	shield.visible = false
 	shield.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var sh_shader := Shader.new()
-	sh_shader.code = """
+	if _shield_mat_cache == null:
+		var sh_shader := Shader.new()
+		sh_shader.code = """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back;
 void fragment() {
@@ -118,16 +183,17 @@ void fragment() {
 	ALPHA = clamp(fresnel * 0.78 + rings * 0.35, 0.0, 0.85);
 }
 """
-	var sh_mat := ShaderMaterial.new()
-	sh_mat.shader = sh_shader
-	shield.material_override = sh_mat
+		_shield_mat_cache = ShaderMaterial.new()
+		_shield_mat_cache.shader = sh_shader
+	shield.material_override = _shield_mat_cache
 	root.add_child(shield)
 
-	# BLUR-GRADE TAPERED JET AFTERBURNER NITRO CONES (No flat white rectangles!)
+	# BLUR-GRADE TAPERED JET AFTERBURNER NITRO CONES (cached shader/material)
 	var nitro_glow := Node3D.new()
 	nitro_glow.visible = false
-	var nitro_shader := Shader.new()
-	nitro_shader.code = """
+	if _nitro_mat_cache == null:
+		var nitro_shader := Shader.new()
+		nitro_shader.code = """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 void fragment() {
@@ -138,20 +204,21 @@ void fragment() {
 	ALPHA = clamp(tip * 0.85, 0.0, 1.0);
 }
 """
-	var ng_mat := ShaderMaterial.new()
-	ng_mat.shader = nitro_shader
+		_nitro_mat_cache = ShaderMaterial.new()
+		_nitro_mat_cache.shader = nitro_shader
 	for ex_x: float in [-0.46, 0.46]:
 		var cone := MeshInstance3D.new()
 		var cm := CylinderMesh.new()
 		cm.top_radius = 0.015
 		cm.bottom_radius = 0.14
 		cm.height = 1.05
+		cm.radial_segments = 12
 		cm.cap_top = false
 		cm.cap_bottom = false
 		cone.mesh = cm
 		cone.rotation_degrees = Vector3(90, 0, 0)
 		cone.position = Vector3(ex_x, 0.30, 2.68)
-		cone.material_override = ng_mat
+		cone.material_override = _nitro_mat_cache
 		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		nitro_glow.add_child(cone)
 
@@ -163,13 +230,13 @@ void fragment() {
 	nitro_glow.add_child(nitro_light)
 	root.add_child(nitro_glow)
 
-	# Realistic tire smoke particles (left & right rear tires)
+	# Realistic tire smoke particles (lighter on AI to save VRAM buffers)
 	var drift_particles := GPUParticles3D.new()
 	drift_particles.name = "DriftSmoke"
 	drift_particles.position = Vector3(0, 0.12, 1.45)
 	drift_particles.emitting = false
-	drift_particles.amount = 56
-	drift_particles.lifetime = 0.7
+	drift_particles.amount = 40 if is_player else 16
+	drift_particles.lifetime = 0.65
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	pmat.emission_box_extents = Vector3(0.85, 0.05, 0.15)
@@ -186,6 +253,8 @@ void fragment() {
 	var p_mesh := SphereMesh.new()
 	p_mesh.radius = 0.30
 	p_mesh.height = 0.60
+	p_mesh.radial_segments = 10
+	p_mesh.rings = 6
 	var pm_mat := StandardMaterial3D.new()
 	pm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	pm_mat.albedo_color = Color(0.84, 0.83, 0.81, 0.24)
@@ -193,25 +262,17 @@ void fragment() {
 	drift_particles.draw_pass_1 = p_mesh
 	root.add_child(drift_particles)
 
-	# Grounded soft contact shadow decal under chassis
-	var shadow_quad := MeshInstance3D.new()
-	var sq := PlaneMesh.new()
-	sq.size = Vector2(2.35, 4.75)
-	shadow_quad.mesh = sq
-	shadow_quad.position = Vector3(0, 0.03, 0.05)
-	var sq_mat := StandardMaterial3D.new()
-	sq_mat.albedo_texture = CAR_SHADOW_TEX
-	sq_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sq_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sq_mat.albedo_color = Color(0, 0, 0, 0.76)
-	shadow_quad.material_override = sq_mat
-	root.add_child(shadow_quad)
+	# 3D Driver, Animated Hands & Sport Steering Cockpit Rig (player car only for cockpit view!)
+	var driver_rig: Node3D = null
+	if is_player:
+		driver_rig = DRIVER_RIG_SCRIPT.new()
+		root.add_child(driver_rig)
 
 	# High-intensity hot metallic wall-grind sparks!
 	var wall_sparks := GPUParticles3D.new()
 	wall_sparks.name = "WallSparks"
 	wall_sparks.emitting = false
-	wall_sparks.amount = 48
+	wall_sparks.amount = 36 if is_player else 14
 	wall_sparks.lifetime = 0.32
 	var sp_mat := ParticleProcessMaterial.new()
 	sp_mat.direction = Vector3(0, 0.45, 1.0)
@@ -348,7 +409,7 @@ void fragment() {
 		"wheel_pivots": wheel_pivots,
 		"steer_pivots": steer_pivots,
 		"brake_mats": brake_mats,
-		"brake_lights": [brake_omni_l, brake_omni_r],
+		"brake_lights": brake_lights_arr,
 		"shield": shield,
 		"nitro_glow": nitro_glow,
 		"drift_particles": drift_particles,
@@ -357,6 +418,7 @@ void fragment() {
 		"bumper_slots": bumper_slots,
 		"bumper_mats": bumper_mats,
 		"bumper_label": bumper_label,
+		"driver_rig": driver_rig,
 	}
 
 
@@ -370,6 +432,38 @@ static func _enhance_materials_and_wheels(
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(model, meshes)
 
+	var paint_mat_instance: ShaderMaterial = null
+	if PAINT_SHADER != null:
+		paint_mat_instance = ShaderMaterial.new()
+		paint_mat_instance.shader = PAINT_SHADER
+		paint_mat_instance.set_shader_parameter("base_color", paint_color)
+		paint_mat_instance.set_shader_parameter("fresnel_tint", paint_color.lightened(0.45))
+		paint_mat_instance.set_shader_parameter("metallic_amount", 0.86)
+		paint_mat_instance.set_shader_parameter("base_roughness", 0.11)
+		paint_mat_instance.set_shader_parameter("flake_strength", 0.05)
+
+	if _glass_mat_cache == null:
+		_glass_mat_cache = StandardMaterial3D.new()
+		_glass_mat_cache.albedo_color = Color(0.05, 0.08, 0.11, 0.32)
+		_glass_mat_cache.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_glass_mat_cache.roughness = 0.03
+		_glass_mat_cache.metallic = 0.14
+		_glass_mat_cache.clearcoat_enabled = true
+		_glass_mat_cache.clearcoat = 1.0
+		_glass_mat_cache.clearcoat_roughness = 0.02
+
+	if _chrome_mat_cache == null:
+		_chrome_mat_cache = StandardMaterial3D.new()
+		_chrome_mat_cache.albedo_color = Color(0.84, 0.86, 0.90)
+		_chrome_mat_cache.metallic = 0.96
+		_chrome_mat_cache.roughness = 0.08
+
+	if _tire_mat_cache == null:
+		_tire_mat_cache = StandardMaterial3D.new()
+		_tire_mat_cache.albedo_color = Color(0.055, 0.058, 0.062)
+		_tire_mat_cache.metallic = 0.0
+		_tire_mat_cache.roughness = 0.82
+
 	for m in meshes:
 		if m.mesh == null:
 			continue
@@ -377,41 +471,22 @@ static func _enhance_materials_and_wheels(
 			var mat := m.get_active_material(s_idx)
 			if not (mat is StandardMaterial3D):
 				continue
-			var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 			var mname := mat.resource_name.to_lower()
 
-			if "paint 1" in mname or "paint 2" in mname:
-				var p_shader := load("res://assets/shaders/car_paint_aaa.gdshader") as Shader
-				if p_shader != null:
-					var sh_mat := ShaderMaterial.new()
-					sh_mat.shader = p_shader
-					sh_mat.set_shader_parameter("base_color", paint_color)
-					sh_mat.set_shader_parameter("fresnel_tint", paint_color.lightened(0.45))
-					sh_mat.set_shader_parameter("metallic_amount", 0.86)
-					sh_mat.set_shader_parameter("base_roughness", 0.13)
-					m.set_surface_override_material(s_idx, sh_mat)
-				else:
-					sm.albedo_texture = null
-					sm.normal_enabled = false
-					sm.albedo_color = paint_color
-					sm.metallic = 0.85
-					sm.metallic_texture = null
-					sm.roughness = 0.14
-					sm.roughness_texture = null
-					sm.clearcoat_enabled = true
-					sm.clearcoat = 1.0
-					sm.clearcoat_roughness = 0.04
-					m.set_surface_override_material(s_idx, sm)
-			elif "glass" in mname or "window" in mname:
-				sm.albedo_color = Color(0.05, 0.07, 0.10, 0.86)
-				sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				sm.roughness = 0.06
-				sm.metallic = 0.35
-				m.set_surface_override_material(s_idx, sm)
-			elif "brakelight" in mname or "taillight" in mname:
+			if ("paint 1" in mname or "paint 2" in mname or "carpaint" in mname or mname == "body" or "body_paint" in mname or "exterior" in mname) and not ("glass" in mname or "window" in mname or "rubber" in mname or "plastic" in mname):
+				if paint_mat_instance != null:
+					m.set_surface_override_material(s_idx, paint_mat_instance)
+			elif "glass" in mname or "window" in mname or "clearglass" in mname or "d_glass" in mname or "o_glass" in mname:
+				m.set_surface_override_material(s_idx, _glass_mat_cache)
+			elif "chrome" in mname or "rim" in mname or "silver" in mname:
+				m.set_surface_override_material(s_idx, _chrome_mat_cache)
+			elif "gum" in mname or "tire" in mname or "tyre" in mname or "rubber" in mname:
+				m.set_surface_override_material(s_idx, _tire_mat_cache)
+			elif "brakelight" in mname or "taillight" in mname or mname == "red" or mname == "d_red":
+				var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 				sm.emission_enabled = true
 				sm.emission = Color(1.0, 0.06, 0.03)
-				sm.emission_energy_multiplier = 1.2
+				sm.emission_energy_multiplier = 1.5
 				m.set_surface_override_material(s_idx, sm)
 				brake_mats.append(sm)
 

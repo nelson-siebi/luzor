@@ -4,6 +4,11 @@ const CarDatabase = preload("res://scripts/data/car_database.gd")
 const TrackDatabase = preload("res://scripts/data/track_database.gd")
 const CareerDatabase = preload("res://scripts/data/career_database.gd")
 const LuzorTheme = preload("res://scripts/ui/luzor_theme.gd")
+const ShowroomController = preload("res://scripts/ui/showroom/showroom_controller.gd")
+const ShowroomCameraController = preload("res://scripts/ui/showroom/camera_controller.gd")
+const LuzorFocusManager = preload("res://scripts/ui/core/focus_manager.gd")
+const LuzorTransitionManager = preload("res://scripts/ui/core/transition_manager.gd")
+const TrackOutlineView = preload("res://scripts/ui/components/track_outline_view.gd")
 const HARBOR_HDRI := preload("res://assets/hdri/douala_harbor_2k.hdr")
 const MUSIC_LOOP := preload("res://assets/audio/music/race_loop_afro.ogg")
 const SFX_CLICK := preload("res://assets/audio/packs/ui_countdown/click_002.ogg")
@@ -118,6 +123,8 @@ class TrackPreviewMap extends Control:
 var turntable: Node3D
 var showroom_car: Node3D
 var showroom_sky_mat: PanoramaSkyMaterial
+var showroom_ctrl: ShowroomController
+var cam_ctrl := ShowroomCameraController.new()
 var showroom_env: Environment
 var showroom_sun: DirectionalLight3D
 var cam_pivot: Node3D
@@ -154,6 +161,7 @@ var career_progress_lbl: Label
 # Circuits Page refs
 var circuit_cards: Dictionary = {}
 var circuit_btns: Dictionary = {}
+var circuit_outlines: Dictionary = {}
 var preview_aerial_rect: TextureRect
 var preview_map: TrackPreviewMap
 var preview_title_lbl: Label
@@ -205,6 +213,29 @@ var capture_hold_loader: bool = false
 var loading_tip_lbl: Label = null
 var loading_tip_idx: int = 0
 var footer_hints_lbl: Label = null
+var header_breadcrumb_btn: Button = null
+var header_xp_fill: ColorRect = null
+var home_carousel: Control = null
+const SpatialCarouselScript = preload("res://scripts/ui/components/spatial_carousel.gd")
+const CarRibbonStripScript = preload("res://scripts/ui/components/car_ribbon_strip.gd")
+const TrackPreviewMontageScript = preload("res://scripts/ui/components/track_preview_montage.gd")
+const GamepadVisualizerScript = preload("res://scripts/ui/components/gamepad_visualizer.gd")
+var track_montage: Control = null
+var lobby_chat_lbl: Label = null
+var car_ribbon: Control = null
+var car_class_badge_lbl: Label = null
+var car_category_lbl: Label = null
+var stat_block_rows: Dictionary = {}
+var health_blocks: Array[ColorRect] = []
+var selected_career_event_id: String = "pk8_opening"
+var career_event_btns: Dictionary = {}
+var career_req_rows: Array[Dictionary] = []
+var career_launch_btn: Button = null
+var career_sel_title_lbl: Label = null
+var career_sel_obj_lbl: Label = null
+var career_car_lbl: Label = null
+var career_track_preview: Control = null
+var _career_car_pick_mode: bool = false
 
 # LAN Browser, Lobby & Vehicle Select refs (3-Step Console Flow!)
 var lan_browser_view: Control
@@ -378,36 +409,18 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if not is_dragging:
-		var rot_spd := 0.22 if current_page == Page.HOME else (0.15 if current_page == Page.GARAGE else 0.10)
-		cam_yaw += delta * rot_spd
-
-	# Diegetic Blur-style spatial camera angles per page + subtle handheld breathing sway!
-	var target_dist := 6.2
-	var target_h := 1.62
-	var look_x := 1.05
-	var look_y := 0.68
+	var mode_key := "OTHER"
 	match current_page:
-		Page.HOME:
-			target_dist = 6.0; target_h = 1.52; look_x = 1.25; look_y = 0.66
-		Page.GARAGE:
-			target_dist = 5.1; target_h = 1.42; look_x = 0.55; look_y = 0.62
-		Page.CAREER, Page.CIRCUITS:
-			target_dist = 6.9; target_h = 2.45; look_x = -0.35; look_y = 0.55
-		Page.RACE_SETUP, Page.LAN, Page.ONLINE:
-			target_dist = 5.8; target_h = 1.30; look_x = -0.25; look_y = 0.72
-		Page.PROFILE, Page.SETTINGS:
-			target_dist = 7.4; target_h = 2.05; look_x = 0.0; look_y = 0.70
-
-	cam_dist = lerpf(cam_dist, target_dist, minf(1.0, delta * 3.8))
-	cam_height = lerpf(cam_height, target_h, minf(1.0, delta * 3.8))
-	if cam_pivot and camera:
-		var t_sec := Time.get_ticks_msec() * 0.001
-		var sway_x := sin(t_sec * 0.65) * 0.055
-		var sway_y := cos(t_sec * 0.48) * 0.035
-		cam_pivot.rotation.y = cam_yaw
-		camera.position = Vector3(sway_x, cam_height + sway_y, cam_dist)
-		camera.look_at(Vector3(look_x, look_y, 0.0), Vector3.UP)
+		Page.HOME: mode_key = "HOME"
+		Page.GARAGE: mode_key = "GARAGE"
+		Page.CAREER, Page.CIRCUITS: mode_key = "CAREER"
+		Page.RACE_SETUP, Page.LAN, Page.ONLINE: mode_key = "MULTI"
+	cam_ctrl.is_dragging = is_dragging
+	cam_ctrl.cam_yaw = cam_yaw
+	cam_ctrl.step(delta, mode_key, cam_pivot, camera)
+	cam_yaw = cam_ctrl.cam_yaw
+	cam_dist = cam_ctrl.cam_dist
+	cam_height = cam_ctrl.cam_height
 
 	if capture_out_path != "":
 		capture_frames += 1
@@ -502,13 +515,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	var editing_text := (focus_owner is LineEdit)
-	# Auto-recover lost focus on any D-Pad / Arrow navigation so player is NEVER stuck on a menu!
-	if focus_owner == null and pages.has(current_page):
-		var nav_pressed: bool = (event is InputEventJoypadButton and event.pressed and (event as InputEventJoypadButton).button_index in [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_A]) or (event is InputEventKey and event.pressed and (event as InputEventKey).keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_TAB])
-		if nav_pressed:
-			_focus_first_button_in(pages[current_page])
-			get_viewport().set_input_as_handled()
-			return
+	if pages.has(current_page) and LuzorFocusManager.recover_if_lost(get_viewport(), pages[current_page] as Control, event):
+		get_viewport().set_input_as_handled()
+		return
 
 	var is_back: bool = (event is InputEventJoypadButton and event.pressed and (event as InputEventJoypadButton).button_index == JOY_BUTTON_B) or (event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_ESCAPE)
 	if is_back:
@@ -518,6 +527,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if current_page == Page.GARAGE and garage_submode != "SPECS":
 			_set_garage_submode("SPECS")
+			get_viewport().set_input_as_handled()
+			return
+		if current_page == Page.GARAGE and _career_car_pick_mode:
+			_career_car_pick_mode = false
+			_switch_page(Page.CAREER, true)
 			get_viewport().set_input_as_handled()
 			return
 		if current_page == Page.SETTINGS and controls_subpanel and controls_subpanel.visible:
@@ -536,6 +550,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			_switch_page(Page.HOME, true)
 			get_viewport().set_input_as_handled()
 			return
+
+	# Universal Gamepad Confirm (PS Cross / Xbox A = JOY_BUTTON_A, plus Xbox X = JOY_BUTTON_X outside Garage paint shortcut)
+	if not editing_text and event is InputEventJoypadButton and event.pressed:
+		var jb_ok := (event as InputEventJoypadButton).button_index
+		if jb_ok == JOY_BUTTON_A or (jb_ok == JOY_BUTTON_X and current_page != Page.GARAGE):
+			if current_page == Page.HOME and home_carousel != null and home_carousel.has_method("activate_current"):
+				home_carousel.call("activate_current")
+				get_viewport().set_input_as_handled()
+				return
+			elif focus_owner is BaseButton and not (focus_owner as BaseButton).disabled:
+				(focus_owner as BaseButton).pressed.emit()
+				get_viewport().set_input_as_handled()
+				return
 
 	# Top-Tab Cycling: Gamepad LB/RB OR Keyboard PageUp/PageDown / [ / ]
 	var tab_dir := 0
@@ -591,183 +618,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _build_3d_showroom() -> void:
-	var world_env := WorldEnvironment.new()
-	var env := Environment.new()
-	# Moody dark AAA motorsport studio backdrop while preserving HDRI sky reflections on car paint!
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.022, 0.028, 0.044)
-	var sky := Sky.new()
-	showroom_sky_mat = PanoramaSkyMaterial.new()
-	showroom_sky_mat.panorama = HARBOR_HDRI
-	showroom_sky_mat.energy_multiplier = 0.72
-	sky.sky_material = showroom_sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.55
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.05
-	env.glow_enabled = true
-	env.glow_intensity = 0.45
-	env.glow_bloom = 0.12
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.025, 0.036, 0.058)
-	env.fog_density = 0.020
-	showroom_env = env
-	world_env.environment = env
-	add_child(world_env)
-
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-34, -128, 0)
-	sun.light_color = Color(1.0, 0.94, 0.86)
-	sun.light_energy = 1.45
-	sun.shadow_enabled = true
-	showroom_sun = sun
-	add_child(sun)
-	GameState.apply_graphics_to_env(showroom_env, showroom_sun)
-
-	# Overhead Studio Hero SpotLight directly illuminating the car on the turntable!
-	var hero_spot := SpotLight3D.new()
-	hero_spot.position = Vector3(0.0, 6.0, 0.4)
-	hero_spot.rotation_degrees = Vector3(-86, 0, 0)
-	hero_spot.light_color = Color(0.92, 0.97, 1.0)
-	hero_spot.light_energy = 9.0
-	hero_spot.spot_range = 14.0
-	hero_spot.spot_angle = 44.0
-	hero_spot.spot_attenuation = 0.75
-	add_child(hero_spot)
-
-	var rim_l := OmniLight3D.new()
-	rim_l.position = Vector3(-4.2, 2.6, -3.2)
-	rim_l.light_color = Color(0.0, 0.85, 1.0)
-	rim_l.light_energy = 5.5
-	rim_l.omni_range = 18.0
-	add_child(rim_l)
-
-	var warm_rim := OmniLight3D.new()
-	warm_rim.position = Vector3(4.5, 2.2, 3.4)
-	warm_rim.light_color = Color(1.0, 0.62, 0.22)
-	warm_rim.light_energy = 3.8
-	warm_rim.omni_range = 16.0
-	add_child(warm_rim)
-
-	var floor_m := MeshInstance3D.new()
-	var fp := PlaneMesh.new()
-	fp.size = Vector2(95, 95)
-	floor_m.mesh = fp
-	floor_m.position = Vector3(0, -0.18, 0)
-	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.03, 0.04, 0.06)
-	fmat.metallic = 0.68
-	fmat.roughness = 0.12
-	floor_m.material_override = fmat
-	add_child(floor_m)
-
-	# Architectural Underground Garage Backdrop (Dark Ribbed Arches + Overhead Cyan LED Light Bars!)
-	var arch_mat := StandardMaterial3D.new()
-	arch_mat.albedo_color = Color(0.055, 0.068, 0.095)
-	arch_mat.metallic = 0.65
-	arch_mat.roughness = 0.35
-	var led_mat := StandardMaterial3D.new()
-	led_mat.albedo_color = Color(0.0, 0.88, 1.0)
-	led_mat.emission_enabled = true
-	led_mat.emission = Color(0.0, 0.85, 1.0)
-	led_mat.emission_energy_multiplier = 2.6
-	for arch_i in range(6):
-		var ang := deg_to_rad(-110.0 + float(arch_i) * 44.0)
-		var pillar := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(0.75, 8.5, 1.2)
-		pillar.mesh = pm
-		pillar.position = Vector3(sin(ang) * 14.5, 4.0, cos(ang) * 14.5)
-		pillar.rotation.y = ang
-		pillar.material_override = arch_mat
-		add_child(pillar)
-
-		var strip := MeshInstance3D.new()
-		var sm := BoxMesh.new()
-		sm.size = Vector3(0.14, 5.2, 0.14)
-		strip.mesh = sm
-		strip.position = Vector3(sin(ang) * 13.7, 3.2, cos(ang) * 13.7)
-		strip.rotation.y = ang
-		strip.material_override = led_mat
-		add_child(strip)
-
-	# Overhead Studio Light Ceiling Bars (for crisp glossy car roof reflections!)
-	for bar_z in [-3.5, 0.0, 3.5]:
-		var ceil_bar := MeshInstance3D.new()
-		var cbm := BoxMesh.new()
-		cbm.size = Vector3(9.5, 0.12, 0.36)
-		ceil_bar.mesh = cbm
-		ceil_bar.position = Vector3(0.0, 6.2, bar_z)
-		ceil_bar.material_override = led_mat
-		add_child(ceil_bar)
-
-	turntable = Node3D.new()
-	add_child(turntable)
-
-	var disc := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 3.45
-	cyl.bottom_radius = 3.72
-	cyl.height = 0.18
-	cyl.radial_segments = 48
-	disc.mesh = cyl
-	disc.position = Vector3(0, -0.09, 0)
-	var dmat := StandardMaterial3D.new()
-	dmat.albedo_color = Color(0.07, 0.08, 0.11)
-	dmat.metallic = 0.82
-	dmat.roughness = 0.18
-	disc.material_override = dmat
-	turntable.add_child(disc)
-
-	var rim := MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 3.43
-	tor.outer_radius = 3.49
-	tor.rings = 48
-	rim.mesh = tor
-	rim.position = Vector3(0, 0.01, 0)
-	var rmat := StandardMaterial3D.new()
-	rmat.albedo_color = Color(0.0, 0.88, 1.0)
-	rmat.emission_enabled = true
-	rmat.emission = Color(0.0, 0.85, 1.0)
-	rmat.emission_energy_multiplier = 2.4
-	rim.material_override = rmat
-	turntable.add_child(rim)
-
-	# Subtle floating neon dust/sparks around the turntable for living AAA atmosphere!
-	var studio_fx := GPUParticles3D.new()
-	studio_fx.amount = 42
-	studio_fx.lifetime = 4.5
-	studio_fx.position = Vector3(0.0, 1.4, 0.0)
-	var spm := ParticleProcessMaterial.new()
-	spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	spm.emission_box_extents = Vector3(6.5, 2.2, 6.5)
-	spm.gravity = Vector3(0.0, 0.14, 0.0)
-	spm.initial_velocity_min = 0.08
-	spm.initial_velocity_max = 0.25
-	spm.scale_min = 0.025
-	spm.scale_max = 0.06
-	spm.color = Color(0.15, 0.90, 1.0, 0.65)
-	studio_fx.process_material = spm
-	var s_quad := QuadMesh.new()
-	s_quad.size = Vector2(0.08, 0.08)
-	var s_qmat := StandardMaterial3D.new()
-	s_qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	s_qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	s_qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	s_qmat.albedo_color = Color(0.2, 0.92, 1.0, 0.75)
-	s_quad.material = s_qmat
-	studio_fx.draw_pass_1 = s_quad
-	add_child(studio_fx)
-
-	cam_pivot = Node3D.new()
-	add_child(cam_pivot)
-	camera = Camera3D.new()
-	camera.fov = 46.0
-	camera.current = true
-	cam_pivot.add_child(camera)
+	showroom_ctrl = ShowroomController.new()
+	add_child(showroom_ctrl)
+	showroom_ctrl.build(HARBOR_HDRI)
+	showroom_env = showroom_ctrl.showroom_env
+	showroom_sun = showroom_ctrl.showroom_sun
+	showroom_sky_mat = showroom_ctrl.showroom_sky_mat
+	turntable = showroom_ctrl.turntable
+	cam_pivot = showroom_ctrl.cam_pivot
+	camera = showroom_ctrl.camera
 
 
 func _apply_showroom_sky_for_selected_track() -> void:
@@ -816,51 +675,51 @@ func _build_ui_shell() -> void:
 	frosted_bg.visible = false
 	ui_layer.add_child(frosted_bg)
 
-	# TOP MINIMAL SMOKED-GLASS NAVIGATION BAR
+	# TOP MINIMAL BLUR-INSPIRED STATUS BAR (46 px — ZERO CLUTTERED TAB ROW!)
 	var top_bar := PanelContainer.new()
 	top_bar.anchor_left = 0.0; top_bar.anchor_right = 1.0
-	top_bar.offset_left = 32; top_bar.offset_right = -32
-	top_bar.offset_top = 18; top_bar.offset_bottom = 80
-	top_bar.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.42, 10, 14))
+	top_bar.offset_left = 28; top_bar.offset_right = -28
+	top_bar.offset_top = 14; top_bar.offset_bottom = 62
+	var top_sb := StyleBoxFlat.new()
+	top_sb.bg_color = Color(0.03, 0.04, 0.06, 0.56)
+	top_sb.border_color = Color(0.133, 0.902, 0.290, 0.42)
+	top_sb.border_width_bottom = 2
+	top_sb.corner_radius_top_left = 6
+	top_sb.corner_radius_top_right = 6
+	top_sb.content_margin_left = 14
+	top_sb.content_margin_right = 16
+	top_sb.content_margin_top = 6
+	top_sb.content_margin_bottom = 6
+	top_bar.add_theme_stylebox_override("panel", top_sb)
 	ui_layer.add_child(top_bar)
 
 	var th := HBoxContainer.new()
-	th.add_theme_constant_override("separation", 12)
+	th.add_theme_constant_override("separation", 14)
 	top_bar.add_child(th)
 
-	th.add_child(_make_logo_rect(Vector2(126, 28)))
+	th.add_child(_make_logo_rect(Vector2(118, 26)))
 
-	var tab_row := HBoxContainer.new()
-	tab_row.add_theme_constant_override("separation", 4)
-	tab_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	th.add_child(tab_row)
-
-	var tab_defs := [
-		[Page.HOME, "ACCUEIL"],
-		[Page.CAREER, "ÉVOLUTION"],
-		[Page.RACE_SETUP, "SUR UN PC"],
-		[Page.LAN, "LAN"],
-		[Page.GARAGE, "GARAGE"],
-		[Page.PROFILE, "PROFIL"],
-		[Page.SETTINGS, "PARAMÈTRES"],
-	]
-	for td in tab_defs:
-		var tb := LuzorTheme.make_nav_tab(td[1])
-		tb.custom_minimum_size = Vector2(78, 36)
-		tb.add_theme_font_size_override("font_size", 12)
-		tb.pressed.connect(_switch_page.bind(td[0], true))
-		tab_row.add_child(tb)
-		nav_tabs[td[0]] = tb
+	# Subtle clickable breadcrumb shown ONLY when inside a sub-page (returns straight to HOME)
+	header_breadcrumb_btn = Button.new()
+	header_breadcrumb_btn.text = "←  ACCUEIL"
+	header_breadcrumb_btn.flat = true
+	header_breadcrumb_btn.visible = false
+	header_breadcrumb_btn.focus_mode = Control.FOCUS_NONE
+	header_breadcrumb_btn.add_theme_font_size_override("font_size", 12)
+	header_breadcrumb_btn.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	header_breadcrumb_btn.add_theme_color_override("font_hover_color", LuzorTheme.COL_TEXT)
+	header_breadcrumb_btn.pressed.connect(func() -> void:
+		if current_page == Page.GARAGE and _career_car_pick_mode:
+			_career_car_pick_mode = false
+			_switch_page(Page.CAREER, true)
+		else:
+			_switch_page(Page.HOME, true)
+	)
+	th.add_child(header_breadcrumb_btn)
 
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	th.add_child(sp)
-
-	header_level_lbl = Label.new()
-	header_level_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	header_level_lbl.add_theme_font_size_override("font_size", 12)
-	header_level_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
-	th.add_child(header_level_lbl)
 
 	header_coins_lbl = Label.new()
 	header_coins_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -873,6 +732,25 @@ func _build_ui_shell() -> void:
 	header_fans_lbl.add_theme_font_size_override("font_size", 12)
 	header_fans_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
 	th.add_child(header_fans_lbl)
+
+	# Sleek Blur-style XP bar right beside level & username
+	var xp_bg := ColorRect.new()
+	xp_bg.color = Color(0.14, 0.17, 0.22, 0.90)
+	xp_bg.custom_minimum_size = Vector2(78, 7)
+	xp_bg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	th.add_child(xp_bg)
+
+	header_xp_fill = ColorRect.new()
+	header_xp_fill.color = LuzorTheme.COL_ACCENT
+	header_xp_fill.anchor_left = 0.0; header_xp_fill.anchor_top = 0.0; header_xp_fill.anchor_bottom = 1.0
+	header_xp_fill.anchor_right = 0.55
+	xp_bg.add_child(header_xp_fill)
+
+	header_level_lbl = Label.new()
+	header_level_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	header_level_lbl.add_theme_font_size_override("font_size", 12)
+	header_level_lbl.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
+	th.add_child(header_level_lbl)
 
 	pages[Page.HOME] = _build_page_home()
 	pages[Page.CAREER] = _build_page_career()
@@ -916,86 +794,74 @@ func _build_ui_shell() -> void:
 func _make_page_root() -> Control:
 	var c := Control.new()
 	c.set_anchors_preset(Control.PRESET_FULL_RECT)
-	c.offset_top = 98
-	c.offset_bottom = -32
+	c.offset_top = 74
+	c.offset_bottom = -34
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	c.visible = false
 	return c
 
 
 # ==============================================================================
-# PAGE 1 : ACCUEIL (Blur-Inspired AAA Mode Selector Hub — Zero Clutter)
+# PAGE 1 : ACCUEIL (Blur-Inspired Spatial CoverFlow Carousel — 1 Focus at Center)
 # ==============================================================================
 func _build_page_home() -> Control:
 	var root := _make_page_root()
 
-	var hero := PanelContainer.new()
-	hero.anchor_top = 0.5; hero.anchor_bottom = 0.5
-	hero.offset_left = 48; hero.offset_right = 468
-	hero.offset_top = -224; hero.offset_bottom = 224
-	hero.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.54, 14, 22))
-	root.add_child(hero)
+	home_carousel = SpatialCarouselScript.new()
+	home_carousel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	home_carousel.offset_top = 12
+	home_carousel.offset_bottom = -48
+	root.add_child(home_carousel)
 
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	hero.add_child(v)
+	var carousel_items: Array[Dictionary] = [
+		{"id": "CAREER", "title": "Carrière", "subtitle": "Épreuves Douala PK8, défis & duels de Boss", "icon": "CAREER"},
+		{"id": "RACE_SETUP", "title": "Course Rapide", "subtitle": "Solo, Contre-la-Montre & Écran Scindé 1–4 joueurs", "icon": "RACE"},
+		{"id": "CIRCUITS", "title": "Circuits", "subtitle": "PK8 Douala, Port de Douala, Tokyo Néon & Savane", "icon": "CIRCUITS"},
+		{"id": "GARAGE", "title": "Garage", "subtitle": "Acura NSX, Aston Vanquish, GLS63 AMG, BAC Mono & Porsche 356", "icon": "GARAGE"},
+	]
+	if not OS.has_feature("web"):
+		carousel_items.append({"id": "LAN", "title": "Multijoueur LAN", "subtitle": "Course PC à PC en réseau local avec détection auto", "icon": "LAN"})
+	carousel_items.append({"id": "ONLINE", "title": "En Ligne", "subtitle": "Salons publics & privés sur serveur relais LUZOR", "icon": "ONLINE"})
+	carousel_items.append({"id": "PROFILE", "title": "Profil", "subtitle": "Statistiques, identité pilote & synchronisation cloud", "icon": "PROFILE"})
+	carousel_items.append({"id": "SETTINGS", "title": "Options", "subtitle": "Graphismes, audio, conduite & remapping clavier/manette", "icon": "SETTINGS"})
+	if not OS.has_feature("web"):
+		carousel_items.append({"id": "QUIT", "title": "Quitter", "subtitle": "Fermer LUZOR proprement", "icon": "QUIT"})
+	home_carousel.call("set_items", carousel_items, 0)
+	home_carousel.connect("selection_changed", func(_id: String, _title: String) -> void:
+		_play_ui_sfx(SFX_CLICK)
+	)
+	home_carousel.connect("item_activated", func(item_id: String) -> void:
+		match item_id:
+			"CAREER": _switch_page(Page.CAREER, true)
+			"RACE_SETUP": _switch_page(Page.RACE_SETUP, true)
+			"CIRCUITS": _switch_page(Page.CIRCUITS, true)
+			"GARAGE": _switch_page(Page.GARAGE, true)
+			"LAN": _switch_page(Page.LAN, true)
+			"ONLINE": _switch_page(Page.ONLINE, true)
+			"PROFILE": _switch_page(Page.PROFILE, true)
+			"SETTINGS": _switch_page(Page.SETTINGS, true)
+			"QUIT": _on_quit_pressed()
+	)
 
-	var studio_lbl := Label.new()
-	studio_lbl.text = "NELSIUS STUDIO"
-	studio_lbl.add_theme_font_size_override("font_size", 11)
-	studio_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
-	v.add_child(studio_lbl)
-
-	v.add_child(_make_logo_rect(Vector2(250, 54)))
-	v.add_child(LuzorTheme.make_hairline())
+	# Discreet current vehicle & track status strip at bottom-center (zero heavy box!)
+	var info_box := VBoxContainer.new()
+	info_box.anchor_left = 0.0; info_box.anchor_right = 1.0
+	info_box.anchor_top = 1.0; info_box.anchor_bottom = 1.0
+	info_box.offset_top = -46; info_box.offset_bottom = -4
+	info_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(info_box)
 
 	home_car_lbl = Label.new()
+	home_car_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	home_car_lbl.add_theme_font_size_override("font_size", 12)
 	home_car_lbl.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
-	v.add_child(home_car_lbl)
+	info_box.add_child(home_car_lbl)
 
 	home_track_lbl = Label.new()
+	home_track_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	home_track_lbl.add_theme_font_size_override("font_size", 11)
 	home_track_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
-	v.add_child(home_track_lbl)
-
-	v.add_child(LuzorTheme.make_hairline())
-
-	var b_evo := LuzorTheme.make_primary_cta("ÉVOLUTION (CARRIÈRE)", Vector2(360, 44), 13)
-	b_evo.pressed.connect(_switch_page.bind(Page.CAREER, true))
-	v.add_child(b_evo)
-
-	var b_local := LuzorTheme.make_glass_button("COURSE SUR UN PC  (1–4 JOUEURS)", Vector2(360, 42), 12)
-	b_local.pressed.connect(_switch_page.bind(Page.RACE_SETUP, true))
-	v.add_child(b_local)
-
-	var b_lan := LuzorTheme.make_glass_button("MULTIJOUEUR LAN  (PC À PC)", Vector2(360, 42), 12)
-	b_lan.pressed.connect(_switch_page.bind(Page.LAN, true))
-	v.add_child(b_lan)
-
-	var b_online := LuzorTheme.make_glass_button("EN LIGNE  (ONLINE)", Vector2(360, 40), 12)
-	b_online.pressed.connect(_switch_page.bind(Page.ONLINE, true))
-	v.add_child(b_online)
-
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	v.add_child(row)
-
-	var b_gar := LuzorTheme.make_glass_button("GARAGE", Vector2(114, 36), 11)
-	b_gar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_gar.pressed.connect(_switch_page.bind(Page.GARAGE, true))
-	row.add_child(b_gar)
-
-	var b_tut := LuzorTheme.make_glass_button("TUTORIEL", Vector2(114, 36), 11)
-	b_tut.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_tut.pressed.connect(_on_tutorial_pressed)
-	row.add_child(b_tut)
-
-	var b_quit := LuzorTheme.make_glass_button("QUITTER", Vector2(114, 36), 11)
-	b_quit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_quit.pressed.connect(_on_quit_pressed)
-	row.add_child(b_quit)
+	info_box.add_child(home_track_lbl)
 
 	return root
 
@@ -1128,91 +994,241 @@ func _build_page_online() -> Control:
 
 
 # ==============================================================================
-# PAGE 1B : CARRIÈRE (6 Structured Events + Regional Boss Duels)
+# PAGE 1B : CARRIÈRE (Blur 03:55 Style — Left Event List + Right Boss Requirements ✓)
 # ==============================================================================
 func _build_page_career() -> Control:
 	var root := _make_page_root()
 
-	var main_v := VBoxContainer.new()
-	main_v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	main_v.offset_left = 52; main_v.offset_right = -52
-	main_v.offset_top = 14; main_v.offset_bottom = -16
-	main_v.add_theme_constant_override("separation", 16)
-	root.add_child(main_v)
+	# LEFT COLUMN: Vertical Event Stack (Blur LA Downtown style — 1 clean focus!)
+	var left_v := VBoxContainer.new()
+	left_v.anchor_left = 0.0; left_v.anchor_right = 0.0
+	left_v.anchor_top = 0.0; left_v.anchor_bottom = 1.0
+	left_v.offset_left = 44; left_v.offset_right = 468
+	left_v.offset_top = 12; left_v.offset_bottom = -14
+	left_v.add_theme_constant_override("separation", 10)
+	root.add_child(left_v)
 
-	var top_r := HBoxContainer.new()
-	main_v.add_child(top_r)
+	var hdr_r := HBoxContainer.new()
+	left_v.add_child(hdr_r)
 
 	var hdr := Label.new()
-	hdr.text = "CARRIÈRE  •  WORLD CIRCUIT"
+	hdr.text = "CARRIÈRE  •  DOUALA & MONDE"
 	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr.add_theme_font_size_override("font_size", 22)
+	hdr.add_theme_font_size_override("font_size", 16)
 	hdr.add_theme_color_override("font_color", Color.WHITE)
-	top_r.add_child(hdr)
+	hdr.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+	hdr.add_theme_constant_override("outline_size", 3)
+	hdr_r.add_child(hdr)
 
 	career_progress_lbl = Label.new()
-	career_progress_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	career_progress_lbl.add_theme_font_size_override("font_size", 13)
+	career_progress_lbl.add_theme_font_size_override("font_size", 12)
 	career_progress_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
-	top_r.add_child(career_progress_lbl)
+	hdr_r.add_child(career_progress_lbl)
 
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 18)
-	grid.add_theme_constant_override("v_separation", 18)
-	main_v.add_child(grid)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_v.add_child(scroll)
 
+	var ev_list := VBoxContainer.new()
+	ev_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ev_list.add_theme_constant_override("separation", 9)
+	scroll.add_child(ev_list)
+
+	career_event_btns.clear()
 	for ev in CareerDatabase.EVENTS:
-		var eid: String = ev["id"]
+		var eid: String = str(ev["id"])
 		var is_boss: bool = bool(ev.get("is_boss", false))
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(is_boss, 0.48, 12, 18))
-		grid.add_child(card)
-		career_cards[eid] = card
+		var t_name: String = str(TrackDatabase.get_track(str(ev["track_id"])).get("name", "Circuit"))
 
-		var cv := VBoxContainer.new()
-		cv.add_theme_constant_override("separation", 8)
-		card.add_child(cv)
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(0, 74)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.text = ""
+		btn.add_theme_stylebox_override("normal", LuzorTheme.make_glass_panel(false, 0.56, 8, 12))
+		btn.add_theme_stylebox_override("hover", LuzorTheme.make_glass_panel(true, 0.72, 8, 12))
+		btn.add_theme_stylebox_override("focus", LuzorTheme.make_glass_panel(true, 0.78, 8, 12))
+		btn.add_theme_stylebox_override("pressed", LuzorTheme.make_glass_panel(true, 0.84, 8, 12))
+		ev_list.add_child(btn)
+		career_event_btns[eid] = btn
 
-		var chap := Label.new()
-		chap.text = str(ev["chapter"])
-		chap.add_theme_font_size_override("font_size", 10)
-		chap.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT if is_boss else LuzorTheme.COL_MUTED)
-		cv.add_child(chap)
+		var bv := VBoxContainer.new()
+		bv.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bv.offset_left = 14; bv.offset_right = -14
+		bv.offset_top = 8; bv.offset_bottom = -8
+		bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bv.add_theme_constant_override("separation", 2)
+		btn.add_child(bv)
+
+		var top_row := HBoxContainer.new()
+		top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bv.add_child(top_row)
+
+		var loc := Label.new()
+		loc.text = "%s  •  %s" % [t_name.to_upper(), str(ev["chapter"])]
+		loc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		loc.add_theme_font_size_override("font_size", 10)
+		loc.add_theme_color_override("font_color", Color(1.0, 0.35, 0.25) if is_boss else LuzorTheme.COL_ACCENT)
+		top_row.add_child(loc)
+
+		var st_lbl := Label.new()
+		st_lbl.add_theme_font_size_override("font_size", 10)
+		top_row.add_child(st_lbl)
+		career_status_lbls[eid] = st_lbl
 
 		var tit := Label.new()
 		tit.text = str(ev["title"]).to_upper()
-		tit.add_theme_font_size_override("font_size", 17)
+		tit.add_theme_font_size_override("font_size", 16)
 		tit.add_theme_color_override("font_color", Color.WHITE)
-		cv.add_child(tit)
+		bv.add_child(tit)
 
-		cv.add_child(LuzorTheme.make_hairline())
+		var sub := Label.new()
+		sub.text = "+%d CR  •  +%d FANS  •  %s" % [int(ev["reward_coins"]), int(ev["reward_fans"]), str(ev["objective_text"])]
+		sub.add_theme_font_size_override("font_size", 11)
+		sub.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+		bv.add_child(sub)
 
-		var obj := Label.new()
-		obj.text = "Objectif : %s" % str(ev["objective_text"])
-		obj.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		obj.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		obj.add_theme_font_size_override("font_size", 12)
-		obj.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
-		cv.add_child(obj)
+		btn.focus_entered.connect(func() -> void:
+			selected_career_event_id = eid
+			_refresh_career_page()
+		)
+		btn.pressed.connect(func() -> void:
+			if selected_career_event_id == eid:
+				_on_launch_career_event(eid)
+			else:
+				selected_career_event_id = eid
+				_refresh_career_page()
+		)
 
-		var rew := Label.new()
-		rew.text = "+%d PIÈCES  •  +%d FANS" % [int(ev["reward_coins"]), int(ev["reward_fans"])]
-		rew.add_theme_font_size_override("font_size", 11)
-		rew.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
-		cv.add_child(rew)
+	# RIGHT COLUMN: Boss Requirements Card (Exact Blur "Exigences de Drayke" 03:55 Layout!)
+	var right_v := VBoxContainer.new()
+	right_v.anchor_left = 1.0; right_v.anchor_right = 1.0
+	right_v.anchor_top = 0.0; right_v.anchor_bottom = 1.0
+	right_v.offset_left = -454; right_v.offset_right = -44
+	right_v.offset_top = 18; right_v.offset_bottom = -16
+	right_v.add_theme_constant_override("separation", 12)
+	root.add_child(right_v)
 
-		var st_lbl := Label.new()
-		st_lbl.add_theme_font_size_override("font_size", 11)
-		cv.add_child(st_lbl)
-		career_status_lbls[eid] = st_lbl
+	# Stylized Boss Banner Header
+	var boss_eyebrow := Label.new()
+	boss_eyebrow.text = "DUEL BOSS  •  DOUALA PK8"
+	boss_eyebrow.add_theme_font_size_override("font_size", 11)
+	boss_eyebrow.add_theme_color_override("font_color", Color(1.0, 0.30, 0.22))
+	right_v.add_child(boss_eyebrow)
 
-		var launch_b := LuzorTheme.make_primary_cta("DÉMARRER", Vector2(0, 38), 12) if is_boss else LuzorTheme.make_glass_button("DÉMARRER", Vector2(0, 38), 12)
-		launch_b.pressed.connect(_on_launch_career_event.bind(eid))
-		cv.add_child(launch_b)
+	var boss_title := Label.new()
+	boss_title.text = "EXIGENCES — NDOKOTI KING"
+	boss_title.add_theme_font_size_override("font_size", 22)
+	boss_title.add_theme_color_override("font_color", Color.WHITE)
+	boss_title.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+	boss_title.add_theme_constant_override("outline_size", 4)
+	right_v.add_child(boss_title)
+
+	var req_panel := PanelContainer.new()
+	req_panel.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.64, 10, 16))
+	right_v.add_child(req_panel)
+
+	var req_v := VBoxContainer.new()
+	req_v.add_theme_constant_override("separation", 12)
+	req_panel.add_child(req_v)
+
+	career_req_rows.clear()
+	for _r in range(4):
+		var rv := VBoxContainer.new()
+		rv.add_theme_constant_override("separation", 4)
+		req_v.add_child(rv)
+
+		var top_r := HBoxContainer.new()
+		rv.add_child(top_r)
+
+		var r_lbl := Label.new()
+		r_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r_lbl.add_theme_font_size_override("font_size", 12)
+		r_lbl.add_theme_color_override("font_color", Color(0.94, 0.96, 0.98))
+		top_r.add_child(r_lbl)
+
+		var r_val := Label.new()
+		r_val.add_theme_font_size_override("font_size", 12)
+		r_val.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+		top_r.add_child(r_val)
+
+		var bar_bg := ColorRect.new()
+		bar_bg.color = Color(0.12, 0.15, 0.20, 0.85)
+		bar_bg.custom_minimum_size = Vector2(0, 10)
+		rv.add_child(bar_bg)
+
+		var bar_fill := ColorRect.new()
+		bar_fill.color = LuzorTheme.COL_ACCENT
+		bar_fill.anchor_left = 0.0; bar_fill.anchor_top = 0.0; bar_fill.anchor_bottom = 1.0
+		bar_fill.anchor_right = 0.0
+		bar_bg.add_child(bar_fill)
+
+		career_req_rows.append({"lbl": r_lbl, "val": r_val, "fill": bar_fill})
+
+	# Selected Event Summary + Direct Launch CTA
+	var sel_panel := PanelContainer.new()
+	sel_panel.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(true, 0.60, 10, 14))
+	right_v.add_child(sel_panel)
+
+	var sel_v := VBoxContainer.new()
+	sel_v.add_theme_constant_override("separation", 6)
+	sel_panel.add_child(sel_v)
+
+	career_sel_title_lbl = Label.new()
+	career_sel_title_lbl.add_theme_font_size_override("font_size", 15)
+	career_sel_title_lbl.add_theme_color_override("font_color", Color.WHITE)
+	sel_v.add_child(career_sel_title_lbl)
+
+	career_sel_obj_lbl = Label.new()
+	career_sel_obj_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	career_sel_obj_lbl.add_theme_font_size_override("font_size", 12)
+	career_sel_obj_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+	sel_v.add_child(career_sel_obj_lbl)
+
+	# Live Track Preview inside Career so player sees the circuit before launching!
+	career_track_preview = TrackPreviewMontage.new()
+	career_track_preview.custom_minimum_size = Vector2(0, 108)
+	sel_v.add_child(career_track_preview)
+
+	# Equipped Vehicle bar + direct "CHOISIR MA VOITURE" button (fixes Career workflow!)
+	var car_row := HBoxContainer.new()
+	car_row.add_theme_constant_override("separation", 10)
+	sel_v.add_child(car_row)
+
+	career_car_lbl = Label.new()
+	career_car_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	career_car_lbl.add_theme_font_size_override("font_size", 12)
+	career_car_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	car_row.add_child(career_car_lbl)
+
+	var pick_car_btn := LuzorTheme.make_glass_button("CHOISIR VOITURE →", Vector2(165, 34), 11)
+	pick_car_btn.pressed.connect(func() -> void:
+		_play_ui_sfx(SFX_CONFIRM)
+		_career_car_pick_mode = true
+		_switch_page(Page.GARAGE)
+	)
+	car_row.add_child(pick_car_btn)
+
+	var sp_r := Control.new()
+	sp_r.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_v.add_child(sp_r)
+
+	var cta_row := HBoxContainer.new()
+	cta_row.add_theme_constant_override("separation", 10)
+	right_v.add_child(cta_row)
+
+	var car_cta := LuzorTheme.make_glass_button("GARAGE / VOITURE", Vector2(175, 48), 12)
+	car_cta.pressed.connect(func() -> void:
+		_play_ui_sfx(SFX_CONFIRM)
+		_career_car_pick_mode = true
+		_switch_page(Page.GARAGE)
+	)
+	cta_row.add_child(car_cta)
+
+	career_launch_btn = LuzorTheme.make_primary_cta("DÉMARRER L'ÉPREUVE", Vector2(0, 48), 14)
+	career_launch_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	career_launch_btn.pressed.connect(func() -> void: _on_launch_career_event(selected_career_event_id))
+	cta_row.add_child(career_launch_btn)
 
 	return root
 
@@ -1223,143 +1239,141 @@ func _build_page_career() -> Control:
 func _build_page_circuits() -> Control:
 	var root := _make_page_root()
 
-	var main_h := HBoxContainer.new()
-	main_h.set_anchors_preset(Control.PRESET_FULL_RECT)
-	main_h.offset_left = 52; main_h.offset_right = -52
-	main_h.offset_top = 14; main_h.offset_bottom = -16
-	main_h.add_theme_constant_override("separation", 24)
-	root.add_child(main_h)
+	# Gran Turismo 7-style Full-Bleed Panoramic Venue Backdrop
+	var bg_wrap := PanelContainer.new()
+	bg_wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg_wrap.offset_left = 36; bg_wrap.offset_right = -36
+	bg_wrap.offset_top = 8; bg_wrap.offset_bottom = -12
+	bg_wrap.clip_contents = true
+	bg_wrap.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.72, 14, 0))
+	root.add_child(bg_wrap)
 
-	# LEFT COLUMN: Circuit List (34% width)
-	var left_v := VBoxContainer.new()
-	left_v.custom_minimum_size = Vector2(360, 0)
-	left_v.add_theme_constant_override("separation", 12)
-	main_h.add_child(left_v)
+	var stage := Control.new()
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage.clip_contents = true
+	bg_wrap.add_child(stage)
 
-	var hdr := Label.new()
-	hdr.text = "CIRCUITS"
-	hdr.add_theme_font_size_override("font_size", 22)
-	hdr.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
-	left_v.add_child(hdr)
+	preview_aerial_rect = TextureRect.new()
+	preview_aerial_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	preview_aerial_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	preview_aerial_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	preview_aerial_rect.visible = false
+	stage.add_child(preview_aerial_rect)
+
+	track_montage = TrackPreviewMontageScript.new()
+	track_montage.set_anchors_preset(Control.PRESET_FULL_RECT)
+	stage.add_child(track_montage)
+
+	# Cinematic vertical scrim (keeps venue crisp above, dark Night ground behind bottom layout cards)
+	var scrim := TextureRect.new()
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gtex := GradientTexture2D.new()
+	gtex.fill_from = Vector2(0.5, 0.0)
+	gtex.fill_to = Vector2(0.5, 1.0)
+	var grad := Gradient.new()
+	grad.colors = PackedColorArray([Color(0.031, 0.039, 0.055, 0.34), Color(0.031, 0.039, 0.055, 0.56), Color(0.031, 0.039, 0.055, 0.94)])
+	grad.offsets = PackedFloat32Array([0.0, 0.48, 1.0])
+	gtex.gradient = grad
+	scrim.texture = gtex
+	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	stage.add_child(scrim)
+
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = 32; v.offset_right = -32
+	v.offset_top = 20; v.offset_bottom = -18
+	v.add_theme_constant_override("separation", 12)
+	stage.add_child(v)
+
+	# Upper Centered Monumental Venue Header (GT7 style)
+	var top_sp := Control.new()
+	top_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(top_sp)
+
+	preview_region_lbl = Label.new()
+	preview_region_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_region_lbl.add_theme_font_size_override("font_size", 12)
+	preview_region_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	v.add_child(preview_region_lbl)
+
+	preview_title_lbl = Label.new()
+	preview_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_title_lbl.add_theme_font_size_override("font_size", 40)
+	preview_title_lbl.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
+	v.add_child(preview_title_lbl)
+
+	preview_desc_lbl = Label.new()
+	preview_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_desc_lbl.add_theme_font_size_override("font_size", 13)
+	preview_desc_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+	v.add_child(preview_desc_lbl)
+
+	preview_specs_lbl = Label.new()
+	preview_specs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_specs_lbl.add_theme_font_size_override("font_size", 11)
+	preview_specs_lbl.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
+	v.add_child(preview_specs_lbl)
+
+	# Bottom Horizontal GT7 Layout Cards Row with Live White Vector Outlines!
+	var cards_h := HBoxContainer.new()
+	cards_h.add_theme_constant_override("separation", 16)
+	cards_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(cards_h)
 
 	for t in TrackDatabase.TRACKS:
 		var tid: String = t["id"]
 		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.44, 12, 16))
-		left_v.add_child(card)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.custom_minimum_size = Vector2(260, 178)
+		card.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.70, 10, 14))
+		cards_h.add_child(card)
 		circuit_cards[tid] = card
 
 		var cv := VBoxContainer.new()
 		cv.add_theme_constant_override("separation", 6)
 		card.add_child(cv)
 
-		var reg := Label.new()
-		reg.text = str(t["region"]).to_upper()
-		reg.add_theme_font_size_override("font_size", 10)
-		reg.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
-		cv.add_child(reg)
+		var outline := TrackOutlineView.new()
+		outline.custom_minimum_size = Vector2(0, 82)
+		outline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		outline.set_track_spec(t, tid == GameState.selected_track_id)
+		cv.add_child(outline)
+		circuit_outlines[tid] = outline
 
 		var nm := Label.new()
-		nm.text = t["name"]
-		nm.add_theme_font_size_override("font_size", 18)
-		nm.add_theme_color_override("font_color", Color.WHITE)
+		nm.text = str(t["name"]).to_upper()
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm.add_theme_font_size_override("font_size", 15)
+		nm.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
 		cv.add_child(nm)
 
-		var sel_b := LuzorTheme.make_glass_button("APERÇU", Vector2(0, 36), 11)
+		var meta := Label.new()
+		meta.text = "%d m  •  %s" % [outline.get_track_length_meters(), str(t.get("difficulty", "NORMAL"))]
+		meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		meta.add_theme_font_size_override("font_size", 10)
+		meta.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+		cv.add_child(meta)
+
+		var sel_b := LuzorTheme.make_glass_button("CHOISIR", Vector2(0, 32), 11)
 		sel_b.pressed.connect(_on_select_track.bind(tid))
+		sel_b.focus_entered.connect(func():
+			if GameState.selected_track_id != tid:
+				_on_select_track(tid)
+		)
 		cv.add_child(sel_b)
 		circuit_btns[tid] = sel_b
 
-	# RIGHT COLUMN: Live Blueprint Map + Details + Atmosphere + Launch (66% width)
-	var right_panel := PanelContainer.new()
-	right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_panel.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.48, 14, 24))
-	main_h.add_child(right_panel)
-
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 14)
-	right_panel.add_child(rv)
-
-	var top_r := HBoxContainer.new()
-	rv.add_child(top_r)
-
-	var tit_v := VBoxContainer.new()
-	tit_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_r.add_child(tit_v)
-
-	preview_region_lbl = Label.new()
-	preview_region_lbl.add_theme_font_size_override("font_size", 11)
-	preview_region_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
-	tit_v.add_child(preview_region_lbl)
-
-	preview_title_lbl = Label.new()
-	preview_title_lbl.add_theme_font_size_override("font_size", 26)
-	preview_title_lbl.add_theme_color_override("font_color", Color.WHITE)
-	tit_v.add_child(preview_title_lbl)
-
-	rv.add_child(LuzorTheme.make_hairline())
-
-	# Real 3D Aerial Track Preview + Live Vector Blueprint in Corner (Blur Style!)
-	var preview_stage := PanelContainer.new()
-	preview_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	preview_stage.custom_minimum_size = Vector2(0, 195)
-	preview_stage.clip_contents = true
-	preview_stage.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.35, 10, 0))
-	rv.add_child(preview_stage)
-
-	var stage_root := Control.new()
-	stage_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stage_root.clip_contents = true
-	preview_stage.add_child(stage_root)
-
-	preview_aerial_rect = TextureRect.new()
-	preview_aerial_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	preview_aerial_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	preview_aerial_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	stage_root.add_child(preview_aerial_rect)
-
-	var aerial_tint := ColorRect.new()
-	aerial_tint.set_anchors_preset(Control.PRESET_FULL_RECT)
-	aerial_tint.color = Color(0.02, 0.04, 0.06, 0.24)
-	stage_root.add_child(aerial_tint)
-
-	var map_badge := PanelContainer.new()
-	map_badge.anchor_left = 1.0; map_badge.anchor_right = 1.0
-	map_badge.anchor_top = 1.0; map_badge.anchor_bottom = 1.0
-	map_badge.offset_left = -168; map_badge.offset_right = -10
-	map_badge.offset_top = -132; map_badge.offset_bottom = -10
-	map_badge.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.72, 8, 4))
-	stage_root.add_child(map_badge)
-
-	preview_map = TrackPreviewMap.new()
-	preview_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	preview_map.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	map_badge.add_child(preview_map)
-
-	preview_desc_lbl = Label.new()
-	preview_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	preview_desc_lbl.add_theme_font_size_override("font_size", 13)
-	preview_desc_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
-	rv.add_child(preview_desc_lbl)
-
-	preview_specs_lbl = Label.new()
-	preview_specs_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	preview_specs_lbl.add_theme_font_size_override("font_size", 11)
-	preview_specs_lbl.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
-	rv.add_child(preview_specs_lbl)
-
-	rv.add_child(LuzorTheme.make_hairline())
-
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 10)
-	rv.add_child(bh)
+	v.add_child(bh)
 
-	day_btn = LuzorTheme.make_glass_button("JOUR", Vector2(88, 42), 11)
+	day_btn = LuzorTheme.make_glass_button("JOUR", Vector2(96, 40), 11)
 	day_btn.pressed.connect(_on_set_time_of_day.bind("DAY"))
 	bh.add_child(day_btn)
 
-	night_btn = LuzorTheme.make_glass_button("NUIT", Vector2(88, 42), 11)
+	night_btn = LuzorTheme.make_glass_button("NUIT", Vector2(96, 40), 11)
 	night_btn.pressed.connect(_on_set_time_of_day.bind("NIGHT"))
 	bh.add_child(night_btn)
 
@@ -1367,7 +1381,7 @@ func _build_page_circuits() -> Control:
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bh.add_child(sp)
 
-	var next_b := LuzorTheme.make_primary_cta("VALIDER CE CIRCUIT  →", Vector2(260, 44), 12)
+	var next_b := LuzorTheme.make_primary_cta("VALIDER CE CIRCUIT  →", Vector2(260, 42), 12)
 	next_b.pressed.connect(_switch_page.bind(Page.RACE_SETUP))
 	bh.add_child(next_b)
 
@@ -1633,83 +1647,148 @@ func _build_page_race_setup() -> Control:
 
 
 # ==============================================================================
-# PAGE 3 : GARAGE 3D (Blur-Inspired Clean Showroom + Aperçu / Couleur / Atelier)
+# PAGE 3 : GARAGE 3D (Blur 04:07 Style — Top Silhouette Ribbon + Floating Left Specs + 70% Open 3D)
 # ==============================================================================
 func _build_page_garage() -> Control:
 	var root := _make_page_root()
 
-	var spec_box := PanelContainer.new()
-	spec_box.anchor_left = 1.0; spec_box.anchor_right = 1.0
-	spec_box.anchor_top = 0.0; spec_box.anchor_bottom = 1.0
-	spec_box.offset_left = -388; spec_box.offset_right = -36
-	spec_box.offset_top = 12; spec_box.offset_bottom = -112
-	spec_box.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.56, 14, 22))
-	root.add_child(spec_box)
+	# 1. TOP HORIZONTAL SILHOUETTE RIBBON (Exact Blur 04:07 top car strip!)
+	car_ribbon = CarRibbonStripScript.new()
+	car_ribbon.anchor_left = 0.0; car_ribbon.anchor_right = 1.0
+	car_ribbon.offset_left = 28; car_ribbon.offset_right = -28
+	car_ribbon.offset_top = 4; car_ribbon.offset_bottom = 88
+	car_ribbon.connect("car_clicked", _on_car_selected)
+	root.add_child(car_ribbon)
 
+	# 2. LEFT FLOATING SPEC COLUMN (ZERO opaque box — 70% of the screen stays 100% open for the 3D car!)
 	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 12)
-	spec_box.add_child(sv)
+	sv.anchor_left = 0.0; sv.anchor_right = 0.0
+	sv.anchor_top = 0.0; sv.anchor_bottom = 1.0
+	sv.offset_left = 44; sv.offset_right = 356
+	sv.offset_top = 104; sv.offset_bottom = -14
+	sv.add_theme_constant_override("separation", 10)
+	root.add_child(sv)
 
 	car_brand_lbl = Label.new()
-	car_brand_lbl.add_theme_font_size_override("font_size", 11)
-	car_brand_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	car_brand_lbl.add_theme_font_size_override("font_size", 18)
+	car_brand_lbl.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
+	car_brand_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+	car_brand_lbl.add_theme_constant_override("outline_size", 4)
 	sv.add_child(car_brand_lbl)
 
 	car_name_lbl = Label.new()
-	car_name_lbl.add_theme_font_size_override("font_size", 24)
-	car_name_lbl.add_theme_color_override("font_color", Color.WHITE)
+	car_name_lbl.add_theme_font_size_override("font_size", 15)
+	car_name_lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+	car_name_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.92))
+	car_name_lbl.add_theme_constant_override("outline_size", 3)
 	sv.add_child(car_name_lbl)
 
-	# Clean Blur-style submode switch (keeps 1 focus per view!)
+	# Big Stylized Class Badge + Category (Exact Blur "C / Tout-terrain" visual anchor!)
+	var cls_row := HBoxContainer.new()
+	cls_row.add_theme_constant_override("separation", 12)
+	cls_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	sv.add_child(cls_row)
+
+	var cls_box := PanelContainer.new()
+	var csb := StyleBoxFlat.new()
+	csb.bg_color = Color(0.133, 0.902, 0.290, 0.16)
+	csb.border_color = LuzorTheme.COL_ACCENT
+	csb.set_border_width_all(2)
+	csb.set_corner_radius_all(6)
+	csb.content_margin_left = 14; csb.content_margin_right = 14
+	csb.content_margin_top = 2; csb.content_margin_bottom = 2
+	cls_box.add_theme_stylebox_override("panel", csb)
+	cls_row.add_child(cls_box)
+
+	car_class_badge_lbl = Label.new()
+	car_class_badge_lbl.text = "C"
+	car_class_badge_lbl.add_theme_font_size_override("font_size", 32)
+	car_class_badge_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	cls_box.add_child(car_class_badge_lbl)
+
+	car_category_lbl = Label.new()
+	car_category_lbl.text = "SUPERCAR"
+	car_category_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	car_category_lbl.add_theme_font_size_override("font_size", 15)
+	car_category_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	car_category_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.92))
+	car_category_lbl.add_theme_constant_override("outline_size", 3)
+	cls_row.add_child(car_category_lbl)
+
+	# Compact submode pills (Aperçu / Couleur / Atelier)
 	var g_tabs := HBoxContainer.new()
 	g_tabs.add_theme_constant_override("separation", 6)
 	sv.add_child(g_tabs)
-	for td in [["SPECS", "APERÇU"], ["PAINT", "COULEUR [P/X]"], ["UPGRADES", "ATELIER [U/Y]"]]:
-		var tb := LuzorTheme.make_glass_button(td[1], Vector2(104, 32), 10)
+	for td in [["SPECS", "APERÇU"], ["PAINT", "COULEUR [P]"], ["UPGRADES", "ATELIER [U]"]]:
+		var tb := LuzorTheme.make_glass_button(td[1], Vector2(92, 30), 10)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.pressed.connect(_set_garage_submode.bind(td[0]))
 		g_tabs.add_child(tb)
 		garage_tab_btns[td[0]] = tb
 
-	sv.add_child(LuzorTheme.make_hairline())
-
-	# --- SUBMODE A: SPECS (Clean Stat Bars) ---
+	# --- SUBMODE A: SPECS (Blur-style 5-Block Segmented Bars + Green Health Blocks!) ---
 	garage_specs_box = VBoxContainer.new()
-	(garage_specs_box as VBoxContainer).add_theme_constant_override("separation", 13)
+	(garage_specs_box as VBoxContainer).add_theme_constant_override("separation", 9)
 	sv.add_child(garage_specs_box)
 
+	stat_block_rows.clear()
 	var stat_defs := [
-		["speed", "VITESSE"],
-		["accel", "ACCÉLÉRATION"],
-		["handling", "MANIABILITÉ"],
-		["resistance", "RÉSISTANCE"],
-		["nitro", "NITRO"],
+		["accel", "Accélération"],
+		["speed", "Vitesse"],
+		["handling", "Adhérence"],
+		["nitro", "Nitro"],
 	]
 	for sd in stat_defs:
 		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
 		garage_specs_box.add_child(row)
+
 		var lbl := Label.new()
 		lbl.text = sd[1]
-		lbl.custom_minimum_size = Vector2(104, 0)
-		lbl.add_theme_font_size_override("font_size", 11)
-		lbl.add_theme_color_override("font_color", LuzorTheme.COL_MUTED)
+		lbl.custom_minimum_size = Vector2(106, 0)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 0.98))
+		lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+		lbl.add_theme_constant_override("outline_size", 3)
 		row.add_child(lbl)
-		var bar := LuzorTheme.make_progress_bar(10.0)
-		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(bar)
-		var val_lbl := Label.new()
-		val_lbl.name = "val_" + sd[0]
-		val_lbl.custom_minimum_size = Vector2(36, 0)
-		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		val_lbl.add_theme_font_size_override("font_size", 11)
-		val_lbl.add_theme_color_override("font_color", Color.WHITE)
-		row.add_child(val_lbl)
-		stat_bars[sd[0]] = bar
+
+		var blk_h := HBoxContainer.new()
+		blk_h.add_theme_constant_override("separation", 4)
+		row.add_child(blk_h)
+		var blocks: Array[ColorRect] = []
+		for _b in range(5):
+			var sq := ColorRect.new()
+			sq.custom_minimum_size = Vector2(24, 15)
+			sq.color = Color(0.18, 0.22, 0.28, 0.55)
+			blk_h.add_child(sq)
+			blocks.append(sq)
+		stat_block_rows[sd[0]] = blocks
+
+	# Health ("Santé") glowing Electric Green block bar right below (Exact Blur touch!)
+	var h_title := Label.new()
+	h_title.text = "Santé"
+	h_title.add_theme_font_size_override("font_size", 13)
+	h_title.add_theme_color_override("font_color", Color(0.92, 0.95, 0.98))
+	h_title.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+	h_title.add_theme_constant_override("outline_size", 3)
+	garage_specs_box.add_child(h_title)
+
+	var health_row := HBoxContainer.new()
+	health_row.add_theme_constant_override("separation", 4)
+	garage_specs_box.add_child(health_row)
+	health_blocks.clear()
+	for _hb in range(8):
+		var hsq := ColorRect.new()
+		hsq.custom_minimum_size = Vector2(22, 24)
+		hsq.color = Color(0.133, 0.902, 0.290, 0.92)
+		health_row.add_child(hsq)
+		health_blocks.append(hsq)
 
 	# --- SUBMODE B: PAINT (Blur Re-Spray View with Keyboard/Gamepad Focus Rings!) ---
 	garage_paint_box = VBoxContainer.new()
-	(garage_paint_box as VBoxContainer).add_theme_constant_override("separation", 12)
+	(garage_paint_box as VBoxContainer).add_theme_constant_override("separation", 10)
 	garage_paint_box.visible = false
 	sv.add_child(garage_paint_box)
 
@@ -1721,18 +1800,18 @@ func _build_page_garage() -> Control:
 
 	var swatch_grid := GridContainer.new()
 	swatch_grid.columns = 4
-	swatch_grid.add_theme_constant_override("h_separation", 10)
-	swatch_grid.add_theme_constant_override("v_separation", 10)
+	swatch_grid.add_theme_constant_override("h_separation", 8)
+	swatch_grid.add_theme_constant_override("v_separation", 8)
 	garage_paint_box.add_child(swatch_grid)
 	for sw in PAINT_SWATCHES:
 		var sb := Button.new()
-		sb.custom_minimum_size = Vector2(72, 42)
+		sb.custom_minimum_size = Vector2(68, 38)
 		sb.tooltip_text = sw["name"]
 		var sst := StyleBoxFlat.new()
 		sst.bg_color = sw["color"]
-		sst.border_color = Color(1.0, 1.0, 1.0, 0.25)
+		sst.border_color = Color(1.0, 1.0, 1.0, 0.28)
 		sst.set_border_width_all(1)
-		sst.set_corner_radius_all(8)
+		sst.set_corner_radius_all(6)
 		var sst_f := sst.duplicate() as StyleBoxFlat
 		sst_f.border_color = Color.WHITE
 		sst_f.set_border_width_all(3)
@@ -1749,7 +1828,7 @@ func _build_page_garage() -> Control:
 
 	# --- SUBMODE C: MECHANICAL UPGRADES (Atelier Niv 0-5) ---
 	garage_upgrades_box = VBoxContainer.new()
-	(garage_upgrades_box as VBoxContainer).add_theme_constant_override("separation", 8)
+	(garage_upgrades_box as VBoxContainer).add_theme_constant_override("separation", 6)
 	garage_upgrades_box.visible = false
 	sv.add_child(garage_upgrades_box)
 
@@ -1761,14 +1840,14 @@ func _build_page_garage() -> Control:
 		["nitro", "NITRO"],
 	]
 	for ud in up_defs:
-		var ub := LuzorTheme.make_glass_button(ud[1], Vector2(0, 36), 11)
+		var ub := LuzorTheme.make_glass_button(ud[1], Vector2(0, 34), 11)
 		ub.pressed.connect(_on_buy_upgrade.bind(ud[0]))
 		garage_upgrades_box.add_child(ub)
 		upgrade_btns[ud[0]] = ub
 
 	var sp := Control.new(); sp.size_flags_vertical = Control.SIZE_EXPAND_FILL; sv.add_child(sp)
 
-	action_btn = LuzorTheme.make_primary_cta("ÉQUIPER", Vector2(0, 46), 13)
+	action_btn = LuzorTheme.make_primary_cta("ÉQUIPER", Vector2(0, 44), 13)
 	action_btn.pressed.connect(_on_garage_action_pressed)
 	sv.add_child(action_btn)
 
@@ -1777,28 +1856,6 @@ func _build_page_garage() -> Control:
 	status_toast_lbl.add_theme_font_size_override("font_size", 11)
 	status_toast_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
 	sv.add_child(status_toast_lbl)
-
-	# Bottom 8-Car Selector Strip
-	var strip_panel := PanelContainer.new()
-	strip_panel.anchor_left = 0.0; strip_panel.anchor_right = 1.0
-	strip_panel.anchor_top = 1.0; strip_panel.anchor_bottom = 1.0
-	strip_panel.offset_left = 36; strip_panel.offset_right = -36
-	strip_panel.offset_top = -90; strip_panel.offset_bottom = -8
-	strip_panel.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.44, 12, 12))
-	root.add_child(strip_panel)
-
-	var strip_h := HBoxContainer.new()
-	strip_h.alignment = BoxContainer.ALIGNMENT_CENTER
-	strip_h.add_theme_constant_override("separation", 8)
-	strip_panel.add_child(strip_h)
-
-	for c in CarDatabase.CARS:
-		var cid: String = c["id"]
-		var cb := LuzorTheme.make_glass_button("%s\nCLASSE %s" % [c["name"], c["car_class"]], Vector2(118, 52), 10)
-		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cb.pressed.connect(_on_car_selected.bind(cid))
-		strip_h.add_child(cb)
-		car_strip_btns[cid] = cb
 
 	return root
 
@@ -2140,14 +2197,23 @@ func _build_page_settings() -> Control:
 
 	cv.add_child(LuzorTheme.make_hairline())
 	var tester_box := PanelContainer.new()
-	tester_box.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(true, 0.56, 10, 14))
+	tester_box.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(true, 0.56, 10, 12))
 	cv.add_child(tester_box)
+	var tv := HBoxContainer.new()
+	tv.add_theme_constant_override("separation", 14)
+	tv.alignment = BoxContainer.ALIGNMENT_CENTER
+	tester_box.add_child(tv)
+
+	var pad_vis: Control = GamepadVisualizerScript.new()
+	tv.add_child(pad_vis)
+
 	remap_live_test_lbl = Label.new()
+	remap_live_test_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	remap_live_test_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	remap_live_test_lbl.text = "TEST EN DIRECT : Appuyez sur une touche clavier, un bouton de manette, une gâchette ou un stick pour voir immédiatement l'action LUZOR déclenchée."
 	remap_live_test_lbl.add_theme_font_size_override("font_size", 12)
-	remap_live_test_lbl.add_theme_color_override("font_color", LuzorTheme.COL_CYAN)
-	tester_box.add_child(remap_live_test_lbl)
+	remap_live_test_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	tv.add_child(remap_live_test_lbl)
 
 	return root
 
@@ -2254,19 +2320,30 @@ func _switch_page(page: Page, play_sound: bool = true) -> void:
 	current_page = page
 	for k in pages.keys():
 		var ctrl := pages[k] as Control
-		ctrl.visible = (k == page)
-		if k == page and play_sound:
-			ctrl.modulate.a = 0.0
-			ctrl.offset_top = 114.0
-			var tw := create_tween().set_parallel(true)
-			tw.tween_property(ctrl, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
-			tw.tween_property(ctrl, "offset_top", 98.0, 0.24).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+		if k == page:
+			LuzorTransitionManager.enter_page(self, ctrl, play_sound)
 		else:
-			ctrl.modulate.a = 1.0
-			ctrl.offset_top = 98.0
+			LuzorTransitionManager.hide_page(ctrl)
 	for k in nav_tabs.keys():
 		var is_active: bool = (k == page) or (k == Page.RACE_SETUP and page == Page.CIRCUITS) or (k == Page.HOME and page == Page.ONLINE)
 		LuzorTheme.set_nav_tab_active(nav_tabs[k] as Button, is_active)
+
+	if header_breadcrumb_btn != null:
+		header_breadcrumb_btn.visible = (page != Page.HOME)
+		var p_names := {
+			Page.CAREER: "CARRIÈRE",
+			Page.CIRCUITS: "CIRCUITS",
+			Page.RACE_SETUP: "COURSE RAPIDE",
+			Page.LAN: "MULTIJOUEUR LAN",
+			Page.ONLINE: "EN LIGNE",
+			Page.GARAGE: "GARAGE",
+			Page.PROFILE: "PROFIL",
+			Page.SETTINGS: "OPTIONS",
+		}
+		if page == Page.GARAGE and _career_car_pick_mode:
+			header_breadcrumb_btn.text = "←  RETOUR CARRIÈRE   /   CHOISIR MA VOITURE"
+		else:
+			header_breadcrumb_btn.text = "←  ACCUEIL   /   %s" % str(p_names.get(page, ""))
 
 	# Keep the live 3D studio & car visible behind EVERY screen (never hide behind an opaque black wall!)
 	if frosted_bg:
@@ -2304,19 +2381,24 @@ func _switch_page(page: Page, play_sound: bool = true) -> void:
 	_refresh_footer_hints()
 	if page == Page.RACE_SETUP:
 		_show_setup_subview("OVERVIEW")
-	call_deferred("_focus_first_button_in", pages[page])
+	if page == Page.HOME and home_carousel != null:
+		home_carousel.call_deferred("grab_focus")
+	else:
+		call_deferred("_focus_first_button_in", pages[page])
 
 
 func _refresh_footer_hints() -> void:
 	if footer_hints_lbl == null:
 		return
 	match current_page:
+		Page.HOME:
+			footer_hints_lbl.text = "[← / →] Choisir   •   [Entrée / A] Ouvrir   •   [Échap / B] Quitter"
 		Page.GARAGE:
-			footer_hints_lbl.text = "[Entrée / A] Valider   •   [P / X] Peinture   •   [U / Y] Atelier   •   [Q / E] Changer voiture   •   [Échap / B] Retour"
+			footer_hints_lbl.text = "[Entrée / A] Sélectionner   •   [P / X] Peinture   •   [Q / E] Changer voiture   •   [Échap / B] Retour"
 		Page.PROFILE:
-			footer_hints_lbl.text = "[Entrée / A] Éditer / Valider   •   [Échap / B] Quitter champ / Retour   •   [LB / RB] Onglets"
+			footer_hints_lbl.text = "[Entrée / A] Éditer / Valider   •   [Échap / B] Retour"
 		_:
-			footer_hints_lbl.text = "[Entrée / A] Valider   •   [Échap / B] Retour   •   [Flèches / Stick] Naviguer   •   [LB / RB  ou  [ / ]] Onglets"
+			footer_hints_lbl.text = "[Entrée / A] Sélectionner   •   [Échap / B] Retour"
 
 
 func _focus_first_button_in(node: Node) -> void:
@@ -2344,9 +2426,12 @@ func _play_ui_sfx(s: AudioStream) -> void:
 
 
 func _refresh_header() -> void:
-	header_level_lbl.text = "NIV. %d  •  %s" % [GameState.level, GameState.player_name.to_upper()]
-	header_coins_lbl.text = "%d PIÈCES" % GameState.coins
+	header_level_lbl.text = "NIV. %d   %s" % [GameState.level, GameState.player_name.to_upper()]
+	header_coins_lbl.text = "%d CR" % GameState.coins
 	header_fans_lbl.text = "%d FANS" % GameState.fans
+	if header_xp_fill != null:
+		var xp_ratio := clampf(fmod(float(GameState.fans), 500.0) / 500.0, 0.08, 1.0)
+		header_xp_fill.anchor_right = xp_ratio
 
 
 func _refresh_home_summary() -> void:
@@ -2359,14 +2444,56 @@ func _refresh_home_summary() -> void:
 
 func _refresh_career_page() -> void:
 	if career_progress_lbl:
-		career_progress_lbl.text = "%d / %d ÉPREUVES TERMINÉES" % [GameState.completed_career_events.size(), CareerDatabase.EVENTS.size()]
+		career_progress_lbl.text = "%d / %d TERMINÉES" % [GameState.completed_career_events.size(), CareerDatabase.EVENTS.size()]
 	for ev in CareerDatabase.EVENTS:
-		var eid: String = ev["id"]
+		var eid: String = str(ev["id"])
 		var done: bool = eid in GameState.completed_career_events
+		var is_sel: bool = (eid == selected_career_event_id)
 		var lbl: Label = career_status_lbls.get(eid)
 		if lbl:
-			lbl.text = "TERMINÉE" if done else "DISPONIBLE"
-			lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT if done else LuzorTheme.COL_SUBTLE)
+			lbl.text = "✓ TERMINÉE" if done else ("● SÉLECTIONNÉE" if is_sel else "DISPONIBLE")
+			lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT if (done or is_sel) else LuzorTheme.COL_SUBTLE)
+		var b: Button = career_event_btns.get(eid) as Button
+		if b != null:
+			b.add_theme_stylebox_override("normal", LuzorTheme.make_glass_panel(is_sel, 0.74 if is_sel else 0.50, 8, 12))
+
+	# Update selected event summary card
+	var sel_ev: Dictionary = CareerDatabase.get_event(selected_career_event_id)
+	if career_sel_title_lbl != null:
+		career_sel_title_lbl.text = "%s  —  %s" % [str(sel_ev["title"]).to_upper(), str(TrackDatabase.get_track(str(sel_ev["track_id"])).get("name", "")).to_upper()]
+	if career_sel_obj_lbl != null:
+		career_sel_obj_lbl.text = "Objectif : %s\nRécompense : +%d CR  •  +%d FANS" % [str(sel_ev["objective_text"]), int(sel_ev["reward_coins"]), int(sel_ev["reward_fans"])]
+	if career_car_lbl != null:
+		var eq_car := GameState.get_equipped_car_spec()
+		career_car_lbl.text = "VÉHICULE : %s (%s)" % [str(eq_car.get("name", "Kora Swift")).to_upper(), str(eq_car.get("class", "A"))]
+	if career_track_preview != null and career_track_preview.has_method("set_track"):
+		var ev_track := TrackDatabase.get_track(str(sel_ev.get("track_id", "pk8_douala")))
+		career_track_preview.call("set_track", ev_track)
+	if career_launch_btn != null:
+		career_launch_btn.text = "LANCER : %s" % str(sel_ev["title"]).to_upper()
+
+	# Update live Boss Requirements progress bars (Blur 03:55 style!)
+	var pk8_done := 1 if ("pk8_opening" in GameState.completed_career_events) else 0
+	var ev_done := GameState.completed_career_events.size()
+	var owned_cnt := GameState.owned_cars.size()
+	var req_data := [
+		{"text": "Terminer Carrefour PK8 — Urbain", "cur": pk8_done, "max": 1},
+		{"text": "Cumuler 1 000 Fans en course", "cur": GameState.fans, "max": 1000},
+		{"text": "Compléter 3 épreuves Carrière", "cur": ev_done, "max": 3},
+		{"text": "Posséder 2 véhicules au Garage", "cur": owned_cnt, "max": 2},
+	]
+	for idx in range(min(career_req_rows.size(), req_data.size())):
+		var row: Dictionary = career_req_rows[idx]
+		var d: Dictionary = req_data[idx]
+		var cur: int = int(d["cur"])
+		var mx: int = int(d["max"])
+		var ok := cur >= mx
+		(row["lbl"] as Label).text = str(d["text"])
+		(row["val"] as Label).text = ("%d/%d  ✓" % [min(cur, mx), mx]) if ok else ("%d/%d" % [cur, mx])
+		(row["val"] as Label).add_theme_color_override("font_color", LuzorTheme.COL_ACCENT if ok else LuzorTheme.COL_TEXT)
+		var fill_r := row["fill"] as ColorRect
+		fill_r.anchor_right = clampf(float(cur) / float(max(1, mx)), 0.04, 1.0)
+		fill_r.color = LuzorTheme.COL_ACCENT if ok else Color(0.45, 0.72, 0.55, 0.85)
 
 
 func _on_launch_career_event(eid: String) -> void:
@@ -2392,12 +2519,16 @@ func _on_set_race_mode(mode_id: String) -> void:
 func _refresh_circuits_page() -> void:
 	for tid in circuit_cards.keys():
 		var is_sel: bool = (tid == GameState.selected_track_id)
-		(circuit_cards[tid] as PanelContainer).add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(is_sel, 0.56 if is_sel else 0.40, 12, 16))
+		(circuit_cards[tid] as PanelContainer).add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(is_sel, 0.78 if is_sel else 0.62, 10, 14))
+		if circuit_outlines.has(tid):
+			(circuit_outlines[tid] as TrackOutlineView).set_selected(is_sel)
 		var b: Button = circuit_btns[tid]
-		b.text = "SÉLECTIONNÉ" if is_sel else "VOIR L'APERÇU"
+		b.text = "SÉLECTIONNÉ" if is_sel else "CHOISIR"
 		LuzorTheme.set_glass_button_active(b, is_sel)
 
 	var spec: Dictionary = TrackDatabase.get_track(GameState.selected_track_id)
+	if track_montage != null and track_montage.has_method("set_track"):
+		track_montage.call("set_track", GameState.selected_track_id, spec.get("points", []))
 	if preview_aerial_rect:
 		var prev_path := "res://assets/ui/previews/%s.png" % GameState.selected_track_id
 		if ResourceLoader.exists(prev_path):
@@ -2412,7 +2543,7 @@ func _refresh_circuits_page() -> void:
 		preview_desc_lbl.text = str(spec["subtitle"])
 	if preview_specs_lbl:
 		var theme_str := str(spec.get("theme", "HARBOR"))
-		var surf := "TERRE ROUGE LATÉRITE" if theme_str == "SAVANNA" else ("ASPHALTE URBAIN 2K" if theme_str == "NEON_CITY" else "ASPHALTE PORTUAIRE")
+		var surf := "ASPHALTE URBAIN 2K • RUES SECONDAIRES" if theme_str == "REAL_WORLD_STUDIO" else ("TERRE ROUGE LATÉRITE" if theme_str == "SAVANNA" else ("ASPHALTE URBAIN 2K" if theme_str == "NEON_CITY" else "ASPHALTE PORTUAIRE"))
 		var fork := "BIFURCATION ACTIVE (ZONE VERTE)" if bool(spec.get("has_split_route", false)) else "TRACÉ CONTINU"
 		var rec := "AUCUN RECORD"
 		if GameState.best_times.has(GameState.selected_track_id):
@@ -2473,8 +2604,45 @@ func _refresh_garage_info() -> void:
 	var spec: Dictionary = GameState.get_effective_car_spec(preview_car_id)
 	var owned: bool = GameState.is_car_owned(preview_car_id)
 	var ups: Dictionary = GameState.get_car_upgrades(preview_car_id)
-	car_name_lbl.text = str(spec["name"]).to_upper()
-	car_brand_lbl.text = "%s  •  CLASSE %s" % [str(spec["brand"]).to_upper(), spec["car_class"]]
+	car_brand_lbl.text = str(spec["brand"]).to_upper()
+	car_name_lbl.text = str(spec["name"])
+	if car_class_badge_lbl != null:
+		car_class_badge_lbl.text = str(spec["car_class"])
+	if car_category_lbl != null:
+		var m_path := str(spec.get("model", ""))
+		var cat_txt := "SUPERCAR"
+		if "gls63" in m_path or "armored" in m_path:
+			cat_txt = "SUV SPORT"
+		elif "porsche_356" in m_path:
+			cat_txt = "CLASSIQUE"
+		elif "bac_mono" in m_path:
+			cat_txt = "MONOPLACE PISTE"
+		elif "vanquish" in m_path:
+			cat_txt = "GRAND TOURISME"
+		car_category_lbl.text = cat_txt
+
+	# Update Top Silhouette Ribbon
+	if car_ribbon != null and car_ribbon.has_method("set_cars"):
+		var ribbon_list: Array[Dictionary] = []
+		for c in CarDatabase.CARS:
+			var cid_r: String = str(c["id"])
+			var mp: String = str(c.get("model", ""))
+			var shp := "SPORT"
+			if "gls63" in mp or "armored" in mp:
+				shp = "SUV"
+			elif "porsche_356" in mp:
+				shp = "CLASSIC"
+			elif "bac_mono" in mp:
+				shp = "FORMULA"
+			ribbon_list.append({
+				"id": cid_r,
+				"name": str(c["name"]),
+				"price": int(c.get("price", 0)),
+				"owned": GameState.is_car_owned(cid_r),
+				"shape": shp,
+			})
+		car_ribbon.call("set_cars", ribbon_list, preview_car_id)
+
 	if garage_specs_box:
 		garage_specs_box.visible = (garage_submode == "SPECS")
 	if garage_paint_box:
@@ -2483,15 +2651,24 @@ func _refresh_garage_info() -> void:
 		garage_upgrades_box.visible = (garage_submode == "UPGRADES")
 	for tk in garage_tab_btns.keys():
 		LuzorTheme.set_glass_button_active(garage_tab_btns[tk] as Button, tk == garage_submode)
-	for key in stat_bars.keys():
-		var bar_ctrl := stat_bars[key] as ProgressBar
+
+	# Update 5-block segmented gauges (scaled from 0..10 -> 1..5 blocks)
+	for key in stat_block_rows.keys():
 		var sval := float(spec.get(key, 5))
-		bar_ctrl.value = sval
-		var v_lbl := bar_ctrl.get_parent().get_node_or_null("val_" + str(key)) as Label
-		if v_lbl:
-			v_lbl.text = "%d/10" % int(round(sval))
-	for cid in car_strip_btns.keys():
-		LuzorTheme.set_glass_button_active(car_strip_btns[cid] as Button, cid == preview_car_id)
+		var filled := clampi(int(round(sval * 0.5)), 1, 5)
+		var blocks: Array = stat_block_rows[key]
+		for bi in range(blocks.size()):
+			var b_rect := blocks[bi] as ColorRect
+			if bi < filled:
+				b_rect.color = Color(0.133, 0.902, 0.290, 0.96)
+			else:
+				b_rect.color = Color(0.20, 0.24, 0.30, 0.45)
+
+	# Update glowing green Health blocks (resistance 0..10 -> 2..8 blocks)
+	var res_val := float(spec.get("resistance", 5))
+	var h_filled := clampi(int(round(res_val * 0.8)), 2, health_blocks.size())
+	for hi in range(health_blocks.size()):
+		health_blocks[hi].color = Color(0.133, 0.902, 0.290, 0.95) if hi < h_filled else Color(0.16, 0.20, 0.24, 0.38)
 
 	var part_names := {"engine": "MOTEUR", "transmission": "BOÎTE", "tires": "PNEUS", "chassis": "CHÂSSIS", "nitro": "NITRO"}
 	for pkey in upgrade_btns.keys():
@@ -3403,7 +3580,7 @@ func _launch_race_with_loader() -> void:
 	var tw := create_tween()
 	tw.tween_property(loader, "modulate:a", 1.0, 0.25)
 	tw.tween_property(bar, "value", 100.0, 0.85).set_trans(Tween.TRANS_CUBIC)
-	tw.chain().tween_callback(func(): get_tree().change_scene_to_file("res://scenes/main.tscn"))
+	tw.chain().tween_callback(func(): LoadingScreen.transition_to_scene("res://scenes/main.tscn"))
 
 
 func _on_quit_pressed() -> void:
@@ -3454,9 +3631,19 @@ func _build_page_lan() -> Control:
 	lan_dev_btn.pressed.connect(_on_lan_cycle_device)
 	lch.add_child(lan_dev_btn)
 
-	lan_keys_btn = LuzorTheme.make_glass_button("CONFIGURER TOUCHES / MANETTE  →", Vector2(260, 34), 11)
+	lan_keys_btn = LuzorTheme.make_glass_button("CONFIGURER TOUCHES / MANETTE  →", Vector2(240, 34), 11)
 	lan_keys_btn.pressed.connect(_on_lan_open_keys)
 	lch.add_child(lan_keys_btn)
+
+	if not OS.has_feature("web") and OS.get_name() == "Windows":
+		var fw_btn := LuzorTheme.make_glass_button("DÉBLOQUER LAN (1 CLIC)", Vector2(195, 34), 11)
+		fw_btn.pressed.connect(func():
+			_play_ui_sfx(SFX_CONFIRM)
+			if NetworkManager.request_windows_lan_firewall_unlock():
+				if lan_status_lbl:
+					lan_status_lbl.text = "Validez la fenêtre Windows « Oui » pour ouvrir le LAN (UDP 47777-47778)."
+		)
+		lch.add_child(fw_btn)
 
 	# --- VIEW 1: AUTO-DISCOVERY BROWSER (ZERO IP TYPING!) ---
 	lan_browser_view = VBoxContainer.new()
@@ -3554,6 +3741,31 @@ func _build_page_lan() -> Control:
 	lan_players_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lan_players_list.add_theme_constant_override("separation", 8)
 	pv.add_child(lan_players_list)
+
+	# Lobby Quick-Chat Bar (works identically in LAN & Online rooms!)
+	pv.add_child(LuzorTheme.make_hairline())
+	lobby_chat_lbl = Label.new()
+	lobby_chat_lbl.text = "CHAT SALON : Cliquez un message rapide ci-dessous pour communiquer avec les pilotes."
+	lobby_chat_lbl.add_theme_font_size_override("font_size", 11)
+	lobby_chat_lbl.add_theme_color_override("font_color", LuzorTheme.COL_ACCENT)
+	pv.add_child(lobby_chat_lbl)
+
+	var chat_row := HBoxContainer.new()
+	chat_row.add_theme_constant_override("separation", 8)
+	pv.add_child(chat_row)
+	for qmsg in ["PRÊT !", "CHANGEZ CIRCUIT", "ATTENDEZ !", "GO !"]:
+		var qb := LuzorTheme.make_glass_button(qmsg, Vector2(0, 32), 10)
+		qb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		qb.pressed.connect(func() -> void:
+			_play_ui_sfx(SFX_CLICK)
+			if lobby_chat_lbl != null:
+				lobby_chat_lbl.text = "CHAT SALON  •  %s : « %s »" % [GameState.player_name.to_upper(), qmsg]
+			NetworkManager.send_local_sticker(qmsg)
+		)
+		chat_row.add_child(qb)
+
+	if not NetworkManager.remote_sticker_received.is_connected(_on_lobby_chat_received):
+		NetworkManager.remote_sticker_received.connect(_on_lobby_chat_received)
 
 	var l_bar := HBoxContainer.new()
 	l_bar.add_theme_constant_override("separation", 12)
@@ -3920,6 +4132,12 @@ func _on_lan_host_disconnected(reason: String) -> void:
 		online_status_lbl.text = reason
 	NetworkManager.start_lan_discovery()
 	_refresh_lan_page()
+
+
+func _on_lobby_chat_received(_peer_id: int, p_name: String, txt: String) -> void:
+	_play_ui_sfx(SFX_CLICK)
+	if lobby_chat_lbl != null:
+		lobby_chat_lbl.text = "CHAT SALON  •  %s : « %s »" % [p_name.to_upper(), txt]
 
 
 func _on_lan_leave_pressed() -> void:

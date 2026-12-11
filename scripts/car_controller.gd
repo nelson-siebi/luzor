@@ -5,10 +5,13 @@ signal stats_updated(speed_kmh: float, slots: Array[String], active_slot: int, i
 signal shockwave_triggered(car_node: Node3D)
 signal lightning_triggered(car_node: Node3D, target_node: Node3D, is_rear: bool)
 signal mine_dropped(origin: Vector3)
+signal repair_triggered(car_node: Node3D)
+signal thunder_triggered(car_node: Node3D)
 signal powerup_collected(p_type: String)
 signal powerup_used(p_type: String)
 signal lap_changed(new_lap: int)
 signal race_finished()
+signal camera_mode_changed(mode_index: int, mode_label: String)
 
 # Tuned Realistic Sports-Arcade Parameters (Readable Pace, Progressive Accel & Realistic Braking!)
 @export var engine_accel: float = 6.8        # Progressive 0-100 km/h in ~4.2s, weighty feel
@@ -55,6 +58,11 @@ var wall_sparks: GPUParticles3D
 var damage_smoke: GPUParticles3D
 var bumper_slots: Array[MeshInstance3D] = []
 var bumper_mats: Array = []
+var driver_rig: Node3D = null
+
+const CAMERA_MODE_LABELS := ["INTÉRIEUR", "NORMALE", "ÉLOIGNÉE"]
+var camera_mode: int = 1 # 0 = Cockpit + Mains, 1 = Normale Proche, 2 = Éloignée
+var _joy_cam_prev: bool = false
 
 var camera: Camera3D
 var mirror_camera: Camera3D
@@ -159,6 +167,10 @@ var current_rpm_norm: float = 0.22
 var locked_rival: Node3D = null
 var incoming_threat: bool = false
 var wrecked_timer: float = 0.0
+var falling_off_cliff: bool = false
+var cliff_fall_timer: float = 0.0
+var cliff_fall_vel: Vector3 = Vector3.ZERO
+var cliff_pitch: float = 0.0
 var wreck_spin_vel: float = 0.0
 const SHIELD_MAX_DURATION := 6.0
 const NITRO_MAX_DURATION := 3.0
@@ -190,7 +202,10 @@ func _ready() -> void:
 	bumper_slots = built["bumper_slots"]
 	bumper_mats = built["bumper_mats"]
 	bumper_label = built.get("bumper_label") as Label3D
+	driver_rig = built.get("driver_rig") as Node3D
 	add_child(visuals)
+	camera_mode = clampi(GameState.camera_mode, 0, 2) if GameState != null else 1
+	_apply_camera_mode_visuals()
 
 	if driver_tag != "":
 		var tag_3d := Label3D.new()
@@ -273,6 +288,42 @@ func set_spawn_transform(xf: Transform3D) -> void:
 	if camera:
 		camera.global_position = cam_base_pos
 		camera.look_at(cam_look_pos, Vector3.UP)
+
+
+func get_camera_mode_label() -> String:
+	return CAMERA_MODE_LABELS[clampi(camera_mode, 0, CAMERA_MODE_LABELS.size() - 1)]
+
+
+func cycle_camera_mode() -> void:
+	set_camera_mode((camera_mode + 1) % CAMERA_MODE_LABELS.size())
+
+
+func set_camera_mode(idx: int) -> void:
+	camera_mode = clampi(idx, 0, CAMERA_MODE_LABELS.size() - 1)
+	if GameState != null:
+		GameState.camera_mode = camera_mode
+		GameState.save_progress()
+	_apply_camera_mode_visuals()
+	emit_signal("camera_mode_changed", camera_mode, get_camera_mode_label())
+
+
+func _apply_camera_mode_visuals() -> void:
+	var is_cockpit := (camera_mode == 0)
+	if driver_rig != null and driver_rig.has_method("set_cockpit_camera_active"):
+		driver_rig.call("set_cockpit_camera_active", is_cockpit)
+	if visuals != null:
+		var bhud := visuals.get_node_or_null("BlurBumperHUD") as Node3D
+		if bhud != null:
+			bhud.visible = not is_cockpit
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if player_index != 0:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var kc := (event as InputEventKey).keycode
+		if kc == KEY_C or kc == KEY_V:
+			cycle_camera_mode()
 
 
 func trigger_race_go() -> void:
@@ -553,6 +604,22 @@ func _physics_process(delta: float) -> void:
 		return
 
 	# Realistic Wreck Spin-Out (ALWAYS stays safely clamped inside track barriers!)
+	# 0. OPEN CLIFF FALL & PENALTY RESPAWN (when driving off an unguarded mountain/canyon cliff!)
+	if falling_off_cliff:
+		cliff_fall_timer -= delta
+		cliff_fall_vel.y -= 26.0 * delta
+		global_position += cliff_fall_vel * delta
+		cliff_pitch = lerpf(cliff_pitch, -0.82, minf(1.0, delta * 3.5))
+		global_transform.basis = Basis.from_euler(Vector3(cliff_pitch, yaw_angle, 0.0))
+		_update_car_audio(delta, 0.0, 0.0, 0.1)
+		_update_cameras_and_hud(delta, fwd_vec, Vector3.UP, 0.0, false)
+		if cliff_fall_timer <= 0.0:
+			falling_off_cliff = false
+			cliff_pitch = 0.0
+			health = maxf(25.0, health - 15.0)
+			_reset_to_safe()
+		return
+
 	if wrecked_timer > 0.0:
 		wrecked_timer -= delta
 		forward_speed = move_toward(forward_speed, 0.0, 14.0 * delta)
@@ -747,43 +814,58 @@ func _physics_process(delta: float) -> void:
 		# Align body transform before checking 4 bumper corners
 		global_transform.basis = Basis.from_euler(Vector3(road_pitch, yaw_angle, 0.0))
 
-		# 5. REALISTIC 4-CORNER CONCRETE BARRIER RUBBING & SPARKS
-		var wall_limit := track_half_width - 0.12
-		for c_local: Vector3 in BUMPER_CORNERS:
-			var c_world: Vector3 = global_transform * c_local
-			var c_lat: float = (c_world - road_xf.origin).dot(road_right)
-			var pen: float = absf(c_lat) - wall_limit
-			if pen > 0.0:
-				is_scraping = true
-				var side_sign := signf(c_lat)
-				var wall_outward := road_right * side_sign
+		# 5. REALISTIC 4-CORNER CONCRETE BARRIER RUBBING & SPARKS (or OPEN CLIFF FALL!)
+		var center_lat_pre := (global_position - road_xf.origin).dot(road_right)
+		var open_cliff_side := false
+		if track_ref != null and track_ref.has_method("is_cliff_open_at") and absf(center_lat_pre) > track_half_width * 0.6:
+			open_cliff_side = bool(track_ref.call("is_cliff_open_at", closest_off, signf(center_lat_pre)))
 
-				if pen > max_penetration:
-					max_penetration = pen
-					deepest_corner_local = c_local
+		if open_cliff_side:
+			if absf(center_lat_pre) > track_half_width + 0.95:
+				falling_off_cliff = true
+				cliff_fall_timer = 1.65
+				cliff_pitch = -0.15
+				cliff_fall_vel = fwd_vec * forward_speed + right_vec * lateral_speed + Vector3(0.0, -3.5, 0.0)
+				cam_trauma = minf(1.0, cam_trauma + 0.55)
+				_play_sfx(SFX_IMPACT, -2.0)
+				return
+		else:
+			var wall_limit := track_half_width - 0.12
+			for c_local: Vector3 in BUMPER_CORNERS:
+				var c_world: Vector3 = global_transform * c_local
+				var c_lat: float = (c_world - road_xf.origin).dot(road_right)
+				var pen: float = absf(c_lat) - wall_limit
+				if pen > 0.0:
+					is_scraping = true
+					var side_sign := signf(c_lat)
+					var wall_outward := road_right * side_sign
 
-				# Push car flush against inner concrete face
-				global_position -= wall_outward * pen
+					if pen > max_penetration:
+						max_penetration = pen
+						deepest_corner_local = c_local
 
-				var cur_planar := get_planar_velocity()
-				var out_speed := cur_planar.dot(wall_outward)
-				# Play heavy impact thud ONLY on initial contact (never machine-gun while rubbing!)
-				if not was_scraping_wall and out_speed > 3.2 and impact_cooldown <= 0.0:
-					impact_cooldown = 0.45
-					_play_sfx(SFX_CRASH_LIST[randi() % SFX_CRASH_LIST.size()], lerpf(-16.0, -4.0, clampf(out_speed / 14.0, 0.0, 1.0)), 0.08)
-					cam_trauma = minf(1.0, cam_trauma + clampf(out_speed * 0.03, 0.1, 0.45))
-					var local_outward := global_transform.basis.inverse() * wall_outward
-					cam_jolt += -local_outward * clampf(out_speed * 0.035, 0.05, 0.22) + Vector3(0, 0.06, 0)
-					var hit_sin := clampf(out_speed / maxf(5.0, abs_speed), 0.0, 1.0)
-					forward_speed *= (1.0 - hit_sin * 0.24)
+					# Push car flush against inner concrete face
+					global_position -= wall_outward * pen
 
-				# Remove outward velocity & smoothly guide nose along concrete barrier!
-				lateral_speed *= (1.0 - 10.0 * delta)
-				forward_speed *= (1.0 - 0.28 * delta)
-				var align_dir := road_fwd if car_align >= -0.1 else -road_fwd
-				var yaw_diff := fwd_vec.cross(align_dir).y
-				yaw_angle += yaw_diff * 5.8 * delta
-				wall_lean = -side_sign * 0.042
+					var cur_planar := get_planar_velocity()
+					var out_speed := cur_planar.dot(wall_outward)
+					# Play heavy impact thud ONLY on initial contact (never machine-gun while rubbing!)
+					if not was_scraping_wall and out_speed > 3.2 and impact_cooldown <= 0.0:
+						impact_cooldown = 0.45
+						_play_sfx(SFX_CRASH_LIST[randi() % SFX_CRASH_LIST.size()], lerpf(-16.0, -4.0, clampf(out_speed / 14.0, 0.0, 1.0)), 0.08)
+						cam_trauma = minf(1.0, cam_trauma + clampf(out_speed * 0.03, 0.1, 0.45))
+						var local_outward := global_transform.basis.inverse() * wall_outward
+						cam_jolt += -local_outward * clampf(out_speed * 0.035, 0.05, 0.22) + Vector3(0, 0.06, 0)
+						var hit_sin := clampf(out_speed / maxf(5.0, abs_speed), 0.0, 1.0)
+						forward_speed *= (1.0 - hit_sin * 0.24)
+
+					# Remove outward velocity & smoothly guide nose along concrete barrier!
+					lateral_speed *= (1.0 - 10.0 * delta)
+					forward_speed *= (1.0 - 0.28 * delta)
+					var align_dir := road_fwd if car_align >= -0.1 else -road_fwd
+					var yaw_diff := fwd_vec.cross(align_dir).y
+					yaw_angle += yaw_diff * 5.8 * delta
+					wall_lean = -side_sign * 0.042
 
 		was_scraping_wall = is_scraping
 		# Continuous barrier rubbing wears chassis health (reduced 80% when Shield active)
@@ -793,10 +875,10 @@ func _physics_process(delta: float) -> void:
 			if health <= 0.0 and wrecked_timer <= 0.0:
 				_trigger_wreck()
 
-		# Re-clamp center as absolute guarantee against ever leaving track
+		# Re-clamp center as absolute guarantee against ever leaving track (unless on open cliff!)
 		var center_lat := (global_position - road_xf.origin).dot(road_right)
 		var center_max := track_half_width - CAR_HALF_WIDTH
-		if absf(center_lat) > center_max:
+		if not open_cliff_side and absf(center_lat) > center_max:
 			global_position -= road_right * signf(center_lat) * (absf(center_lat) - center_max)
 
 		# Split-Route Central Median Island collision (choose Left OR Right fork cleanly!)
@@ -978,29 +1060,63 @@ func _update_cameras_and_hud(delta: float, fwd_vec: Vector3, up_vec: Vector3, sp
 		speed_vibe = Vector3(randf_range(-v_mag, v_mag), randf_range(-v_mag * 0.8, v_mag * 0.8), 0.0)
 	var boost_vib := Vector3(randf_range(-0.02, 0.02), randf_range(-0.016, 0.016), 0.0) if nitro_timer > 0.0 else Vector3.ZERO
 
-	var cam_dist := (4.95 if nitro_timer <= 0.0 else 4.68) + dist_off
-	var desired_cam := global_position - cam_fwd * cam_dist + Vector3(0.0, 1.66 + height_off, 0.0) + world_cam_jolt + boost_vib + speed_vibe
-	# Smoothed Blur chase camera tracking
-	cam_base_pos = cam_base_pos.lerp(desired_cam, minf(1.0, delta * 10.5))
-	camera.global_position = cam_base_pos + shake_off
+	# Animate 3D driver hands, steering wheel, and dashboard RPM LEDs in all views
+	if driver_rig != null and driver_rig.has_method("update_driver"):
+		driver_rig.call("update_driver", steer_filtered, current_rpm_norm, delta)
 
-	# Apex anticipation (smoothed corner lead)
-	var corner_lead := right_vec * (-steer_filtered * 0.85 * speed_ratio)
-	var desired_look := global_position + fwd_vec * 6.8 + corner_lead + Vector3(0.0, 0.78 + look_pitch_off, 0.0) + world_cam_jolt * 0.25
-	cam_look_pos = cam_look_pos.lerp(desired_look, minf(1.0, delta * 11.5))
-	camera.look_at(cam_look_pos + shake_off * 0.30, Vector3.UP)
+	# Gamepad camera toggle (Y / Triangle or Left Stick click)
+	if player_index == 0:
+		var pads := Input.get_connected_joypads()
+		if not pads.is_empty():
+			var pad_id: int = pads[0]
+			var joy_cam := Input.is_joy_button_pressed(pad_id, JOY_BUTTON_Y) or Input.is_joy_button_pressed(pad_id, JOY_BUTTON_LEFT_STICK)
+			if joy_cam and not _joy_cam_prev:
+				cycle_camera_mode()
+			_joy_cam_prev = joy_cam
 
-	cam_roll = lerpf(cam_roll, -steer_filtered * deg_to_rad(1.5) * speed_ratio, delta * 6.0)
-	camera.rotation.z = cam_roll + shake_roll
-
-	# Dynamic FOV directly tied to velocity (60° base -> 74° top speed -> 82° on Nitro)
 	var speed_t := clampf(absf(forward_speed) / max_speed_ms, 0.0, 1.0)
-	var dynamic_fov := lerpf(60.0, 74.0, pow(speed_t, 1.15))
-	if nitro_timer > 0.0:
-		dynamic_fov = lerpf(dynamic_fov, 82.0, clampf(nitro_timer / 0.8, 0.0, 1.0))
-	var brake_compression := clampf(-la * 0.08, 0.0, 3.5) if la < 0.0 else 0.0
-	var target_fov := dynamic_fov - brake_compression
-	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 5.5))
+	if camera_mode == 0:
+		# MODE 0 — COCKPIT (Dans la voiture) : eye-level inside cabin seeing wheel & driver's animated hands!
+		var pitch_g := clampf(-la * 0.0025, -0.04, 0.04)
+		var roll_g := -steer_filtered * deg_to_rad(2.2) * speed_ratio
+		var eye_local := Vector3(-0.37, 0.94 + pitch_g, -0.02)
+		var look_local := Vector3(-0.37 - steer_filtered * 0.25, 0.84 + pitch_g * 1.5, -14.0)
+		var target_eye := visuals.to_global(eye_local) if visuals != null else global_position + Vector3(0.0, 1.03, 0.0)
+		var target_look := visuals.to_global(look_local) if visuals != null else global_position + fwd_vec * 14.0
+		camera.global_position = target_eye + shake_off * 0.25 + speed_vibe * 0.35
+		camera.look_at(target_look + shake_off * 0.15, up_vec)
+		camera.rotation.z += roll_g + shake_roll * 0.5
+		var cockpit_fov := lerpf(56.0, 66.0, pow(speed_t, 1.1))
+		if nitro_timer > 0.0:
+			cockpit_fov = lerpf(cockpit_fov, 72.0, clampf(nitro_timer / 0.8, 0.0, 1.0))
+		camera.fov = lerpf(camera.fov, cockpit_fov, minf(1.0, delta * 6.5))
+	else:
+		# MODE 1 — NORMALE (Proche & dynamique) vs MODE 2 — ÉLOIGNÉE (Large tactique)
+		var base_dist := 3.85 if camera_mode == 1 else 5.95
+		var nitro_pull := 0.24 if camera_mode == 1 else 0.32
+		var base_height := 1.46 if camera_mode == 1 else 2.18
+		var cam_dist := (base_dist if nitro_timer <= 0.0 else (base_dist - nitro_pull)) + dist_off
+		var desired_cam := global_position - cam_fwd * cam_dist + Vector3(0.0, base_height + height_off, 0.0) + world_cam_jolt + boost_vib + speed_vibe
+		cam_base_pos = cam_base_pos.lerp(desired_cam, minf(1.0, delta * 11.5))
+		camera.global_position = cam_base_pos + shake_off
+
+		var corner_lead := right_vec * (-steer_filtered * 0.85 * speed_ratio)
+		var look_y := 0.82 if camera_mode == 1 else 0.96
+		var desired_look := global_position + fwd_vec * 6.8 + corner_lead + Vector3(0.0, look_y + look_pitch_off, 0.0) + world_cam_jolt * 0.25
+		cam_look_pos = cam_look_pos.lerp(desired_look, minf(1.0, delta * 12.0))
+		camera.look_at(cam_look_pos + shake_off * 0.30, Vector3.UP)
+
+		cam_roll = lerpf(cam_roll, -steer_filtered * deg_to_rad(1.5) * speed_ratio, delta * 6.0)
+		camera.rotation.z = cam_roll + shake_roll
+
+		var fov_min := 60.0 if camera_mode == 1 else 62.0
+		var fov_max := 74.0 if camera_mode == 1 else 76.0
+		var dynamic_fov := lerpf(fov_min, fov_max, pow(speed_t, 1.15))
+		if nitro_timer > 0.0:
+			dynamic_fov = lerpf(dynamic_fov, 82.0, clampf(nitro_timer / 0.8, 0.0, 1.0))
+		var brake_compression := clampf(-la * 0.08, 0.0, 3.5) if la < 0.0 else 0.0
+		var target_fov := dynamic_fov - brake_compression
+		camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 5.5))
 
 	if mirror_camera and mirror_camera.get_parent() != self:
 		mirror_camera.global_position = global_position + up_vec * 1.48 - fwd_vec * 2.15
@@ -1108,6 +1224,19 @@ func _activate_powerup(is_rear: bool = false) -> void:
 				drop_pos = track_curve.sample_baked(ahead_off)
 			emit_signal("mine_dropped", drop_pos)
 			_play_weapon_sfx(SFX_PICKUP, -6.5)
+		"REPAIR":
+			# Blur Mechanic Wrench Repair: restores +35% vehicle health & clears damage smoke!
+			health = minf(100.0, health + 35.0)
+			if damage_smoke != null and health > 35.0:
+				damage_smoke.emitting = false
+			cam_jolt += Vector3(0, 0.05, 0.0)
+			emit_signal("repair_triggered", self)
+			_play_weapon_sfx(SFX_PICKUP, -3.5, 0.12)
+		"THUNDER":
+			# Blur Shock / Tonnerre: launches 3 crackling blue lightning domes far ahead onto the leader's path!
+			cam_trauma = minf(1.0, cam_trauma + 0.22)
+			emit_signal("thunder_triggered", self)
+			_play_weapon_sfx(SFX_SHOCKWAVE, -1.5, 0.06)
 
 	for i in range(3):
 		if powerup_slots[i] != "":
@@ -1163,16 +1292,20 @@ func _powerup_glyph_id(item: String) -> int:
 		"SHIELD": return 3
 		"LIGHTNING": return 4
 		"MINE": return 5
+		"REPAIR": return 6
+		"THUNDER": return 4
 	return 0
 
 
 func _powerup_color(item: String) -> Color:
 	match item:
 		"NITRO": return Color(1.0, 0.42, 0.05)
-		"SHIELD": return Color(0.08, 1.0, 0.45)
+		"SHIELD": return Color(0.10, 0.85, 0.95)
 		"SHOCKWAVE": return Color(0.85, 0.18, 1.0)
-		"LIGHTNING": return Color(0.10, 0.90, 1.0)
+		"LIGHTNING": return Color(0.18, 0.72, 1.0)
 		"MINE": return Color(1.0, 0.15, 0.22)
+		"REPAIR": return Color(0.133, 0.902, 0.290)
+		"THUNDER": return Color(0.32, 0.82, 1.0)
 	return Color.WHITE
 
 

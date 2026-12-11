@@ -8,6 +8,7 @@ signal lap_completed(car: Node3D)
 var track_id: String = "douala_port"
 var time_of_day: String = "DAY"
 var enable_powerups: bool = true
+var auto_build_on_ready: bool = true
 var track_spec: Dictionary = {}
 
 var path: Path3D
@@ -18,6 +19,13 @@ var gantry_light_mats: Array[StandardMaterial3D] = []
 
 const TrackDatabase = preload("res://scripts/data/track_database.gd")
 const POWERUP_SCRIPT = preload("res://scripts/powerup_pickup.gd")
+const RoadNetworkStudioScript = preload("res://scripts/track_studio/road_network_builder.gd")
+const UrbanDistrictStudioScript = preload("res://scripts/track_studio/urban_district_builder.gd")
+const LookdevEnvScript = preload("res://scripts/track_studio/lookdev_environment.gd")
+
+var real_world_road_net: Node3D = null
+var real_world_district: Node3D = null
+var real_world_manifest: Dictionary = {}
 const ROAD_DIFF = preload("res://assets/textures/pbr/harbor_road_uv_diff.jpg")
 const ROAD_NOR = preload("res://assets/textures/pbr/asphalt_nor.jpg")
 const ROAD_ROUGH = preload("res://assets/textures/pbr/harbor_road_uv_rough.jpg")
@@ -32,11 +40,25 @@ const START_LINE_OFFSET := 68.0
 
 
 func _ready() -> void:
+	if auto_build_on_ready:
+		build_track_sync()
+
+
+func build_track_sync() -> void:
 	track_spec = TrackDatabase.get_track(track_id)
 	track_width = float(track_spec.get("track_width", 21.0))
 	var theme: String = str(track_spec.get("theme", "HARBOR"))
 
 	_build_curve()
+	if theme == "REAL_WORLD_STUDIO":
+		_build_real_world_studio_track()
+		_build_start_gantry_and_grid()
+		_build_regional_overhead_signs()
+		_build_checkpoints()
+		if enable_powerups:
+			_build_powerup_rows()
+		return
+
 	_build_harbor_ground_and_water()
 	_build_ribbon_road_and_walls()
 	_build_start_gantry_and_grid()
@@ -56,6 +78,8 @@ func _ready() -> void:
 			_build_track_tunnel(0.24, 0.35, Color(0.10, 0.88, 1.0))
 		"SAVANNA":
 			_build_savanna_mesas()
+		"CLIFF_HILLS":
+			_build_cliff_hills_scenery()
 
 	_build_regional_overhead_signs()
 	_build_split_route_divider()
@@ -64,6 +88,141 @@ func _ready() -> void:
 	_build_checkpoints()
 	if enable_powerups:
 		_build_powerup_rows()
+
+
+func build_track_progressive(progress_cb: Callable = Callable()) -> void:
+	track_spec = TrackDatabase.get_track(track_id)
+	track_width = float(track_spec.get("track_width", 21.0))
+	var theme: String = str(track_spec.get("theme", "HARBOR"))
+
+	if progress_cb.is_valid():
+		progress_cb.call(0.50, "TRACÉ DE LA ROUTE & COURBES…")
+	_build_curve()
+	await get_tree().process_frame
+
+	if theme == "REAL_WORLD_STUDIO":
+		var manifest_path: String = str(track_spec.get("manifest_path", ""))
+		if manifest_path != "" and FileAccess.file_exists(manifest_path):
+			var raw := FileAccess.get_file_as_string(manifest_path)
+			var parsed: Variant = JSON.parse_string(raw)
+			if parsed is Dictionary:
+				real_world_manifest = parsed as Dictionary
+
+		var presets_map: Dictionary = real_world_manifest.get("lookdev_presets", {})
+		var preset_name: String = str(presets_map.get(time_of_day, "DOUALA_DAY"))
+		var lcfg: Dictionary = LookdevEnvScript.PRESETS.get(preset_name, LookdevEnvScript.PRESETS["DOUALA_DAY"])
+		var wetness: float = float(lcfg.get("wetness", 0.18))
+		var night_factor: float = float(lcfg.get("night_lights", 0.0))
+
+		if progress_cb.is_valid():
+			progress_cb.call(0.58, "ASPHALTE PBR & RÉSEAU ROUTIER…")
+		real_world_road_net = RoadNetworkStudioScript.new()
+		add_child(real_world_road_net)
+		real_world_road_net.call("build_network", path.curve, real_world_manifest, wetness, night_factor)
+		await get_tree().process_frame
+
+		if progress_cb.is_valid():
+			progress_cb.call(0.68, "QUARTIER URBAIN & ARCHITECTURE…")
+		real_world_district = UrbanDistrictStudioScript.new()
+		add_child(real_world_district)
+		var junctions: Array[Dictionary] = real_world_road_net.get("secondary_junctions")
+		real_world_district.call("build_district", path.curve, real_world_manifest, junctions, night_factor)
+		await get_tree().process_frame
+
+		# ReflectionProbe is heavy in WebGL2 (gl_compatibility); keep on Desktop Forward+ for realism!
+		if not OS.has_feature("web"):
+			var rp := ReflectionProbe.new()
+			rp.name = "PK8StartReflectionProbe"
+			rp.position = Vector3(0.0, 5.5, 20.0)
+			rp.size = Vector3(60.0, 22.0, 160.0)
+			rp.box_projection = true
+			rp.update_mode = ReflectionProbe.UPDATE_ONCE
+			add_child(rp)
+
+		if progress_cb.is_valid():
+			progress_cb.call(0.76, "GRILLE DE DÉPART, PORTIQUES & POUVOIRS…")
+		_build_start_gantry_and_grid()
+		_build_regional_overhead_signs()
+		_build_checkpoints()
+		if enable_powerups:
+			_build_powerup_rows()
+		await get_tree().process_frame
+		return
+
+	if progress_cb.is_valid():
+		progress_cb.call(0.56, "CONSTRUCTION DE LA CHAUSSÉE & BARRIÈRES…")
+	_build_harbor_ground_and_water()
+	_build_ribbon_road_and_walls()
+	_build_start_gantry_and_grid()
+	await get_tree().process_frame
+
+	if progress_cb.is_valid():
+		progress_cb.call(0.66, "DÉCORS URBAINS & INFRASTRUCTURES…")
+	match theme:
+		"HARBOR":
+			_build_coastal_ocean_seafront()
+			_build_container_stacks_multimesh()
+			await get_tree().process_frame
+			_build_gantry_cranes()
+			_build_city_buildings_and_corner_signs()
+			await get_tree().process_frame
+			_build_douala_roadside_markets()
+			_build_track_tunnel(0.56, 0.67, Color(0.14, 0.90, 0.30))
+		"NEON_CITY":
+			_build_city_buildings_and_corner_signs()
+			await get_tree().process_frame
+			_build_neon_expressway_arches()
+			_build_highway_overpass_viaduct()
+			_build_track_tunnel(0.24, 0.35, Color(0.10, 0.88, 1.0))
+		"SAVANNA":
+			_build_savanna_mesas()
+		"CLIFF_HILLS":
+			_build_cliff_hills_scenery()
+	await get_tree().process_frame
+
+	if progress_cb.is_valid():
+		progress_cb.call(0.75, "SIGNALÉTIQUE, CHECKPOINTS & POUVOIRS…")
+	_build_regional_overhead_signs()
+	_build_split_route_divider()
+	_build_blur_corner_chevrons()
+	_build_floodlight_towers()
+	_build_checkpoints()
+	if enable_powerups:
+		_build_powerup_rows()
+	await get_tree().process_frame
+
+
+func _build_real_world_studio_track() -> void:
+	var manifest_path: String = str(track_spec.get("manifest_path", ""))
+	if manifest_path != "" and FileAccess.file_exists(manifest_path):
+		var raw := FileAccess.get_file_as_string(manifest_path)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary:
+			real_world_manifest = parsed as Dictionary
+
+	var presets_map: Dictionary = real_world_manifest.get("lookdev_presets", {})
+	var preset_name: String = str(presets_map.get(time_of_day, "DOUALA_DAY"))
+	var lcfg: Dictionary = LookdevEnvScript.PRESETS.get(preset_name, LookdevEnvScript.PRESETS["DOUALA_DAY"])
+	var wetness: float = float(lcfg.get("wetness", 0.18))
+	var night_factor: float = float(lcfg.get("night_lights", 0.0))
+
+	real_world_road_net = RoadNetworkStudioScript.new()
+	add_child(real_world_road_net)
+	real_world_road_net.call("build_network", path.curve, real_world_manifest, wetness, night_factor)
+
+	real_world_district = UrbanDistrictStudioScript.new()
+	add_child(real_world_district)
+	var junctions: Array[Dictionary] = real_world_road_net.get("secondary_junctions")
+	real_world_district.call("build_district", path.curve, real_world_manifest, junctions, night_factor)
+
+	# Street ReflectionProbe covering Carrefour PK8 start/finish corridor
+	var rp := ReflectionProbe.new()
+	rp.name = "PK8StartReflectionProbe"
+	rp.position = Vector3(0.0, 5.5, 20.0)
+	rp.size = Vector3(60.0, 22.0, 160.0)
+	rp.box_projection = true
+	rp.update_mode = ReflectionProbe.UPDATE_ONCE
+	add_child(rp)
 
 
 func _build_curve() -> void:
@@ -215,6 +374,14 @@ func _build_ribbon_road_and_walls() -> void:
 			wmat.set_shader_parameter("road_tint", Color(0.68, 0.74, 0.86, 1.0))
 			wmat.set_shader_parameter("wetness", 0.72)
 			wmat.set_shader_parameter("base_roughness", 0.38)
+		elif theme_str == "CLIFF_HILLS" and ResourceLoader.exists("res://assets/textures/pbr_2k/pit_asphalt_diff.jpg"):
+			# Distinct weathered dark mountain tarmac for Dschang Cliffs (NOT harbor road!)
+			wmat.set_shader_parameter("albedo_tex", load("res://assets/textures/pbr_2k/pit_asphalt_diff.jpg"))
+			wmat.set_shader_parameter("normal_tex", load("res://assets/textures/pbr_2k/pit_asphalt_nor.jpg"))
+			wmat.set_shader_parameter("roughness_tex", load("res://assets/textures/pbr_2k/pit_asphalt_rough.jpg"))
+			wmat.set_shader_parameter("road_tint", Color(0.56, 0.54, 0.50, 1.0))
+			wmat.set_shader_parameter("wetness", 0.16)
+			wmat.set_shader_parameter("base_roughness", 0.72)
 		else:
 			wmat.set_shader_parameter("albedo_tex", ROAD_DIFF)
 			wmat.set_shader_parameter("normal_tex", ROAD_NOR)
@@ -234,6 +401,15 @@ func _build_ribbon_road_and_walls() -> void:
 			rmat.roughness = 0.88
 			rmat.metallic = 0.0
 			rmat.albedo_color = Color(0.92, 0.64, 0.42)
+		elif theme_str == "CLIFF_HILLS" and ResourceLoader.exists("res://assets/textures/pbr_2k/pit_asphalt_diff.jpg"):
+			rmat.albedo_texture = load("res://assets/textures/pbr_2k/pit_asphalt_diff.jpg")
+			rmat.normal_enabled = true
+			rmat.normal_texture = load("res://assets/textures/pbr_2k/pit_asphalt_nor.jpg")
+			rmat.normal_scale = 0.42
+			rmat.roughness_texture = load("res://assets/textures/pbr_2k/pit_asphalt_rough.jpg")
+			rmat.roughness = 0.72
+			rmat.metallic = 0.04
+			rmat.albedo_color = Color(0.58, 0.56, 0.52)
 		else:
 			rmat.albedo_texture = ROAD_DIFF
 			rmat.albedo_color = track_spec.get("road_tint", Color(0.68, 0.70, 0.74))
@@ -265,8 +441,12 @@ func _build_ribbon_road_and_walls() -> void:
 	var prof_l := [Vector2(-hw, 0.0), Vector2(-hw - 0.12, 0.28), Vector2(-hw - 0.28, 1.15), Vector2(-hw - 0.65, 1.15), Vector2(-hw - 0.78, 0.0)]
 	var prof_r := [Vector2(hw + 0.78, 0.0), Vector2(hw + 0.65, 1.15), Vector2(hw + 0.28, 1.15), Vector2(hw + 0.12, 0.28), Vector2(hw, 0.0)]
 
-	for prof: Array in [prof_l, prof_r]:
+	for p_idx in range(2):
+		var prof: Array = prof_l if p_idx == 0 else prof_r
+		var side_sign: float = -1.0 if p_idx == 0 else 1.0
 		for i in range(steps):
+			if is_cliff_open_at(dists[i], side_sign):
+				continue
 			var xf0 := xforms[i]
 			var xf1 := xforms[i + 1]
 			var u0 := dists[i] / 6.0
@@ -1351,18 +1531,214 @@ func _on_checkpoint_body_entered(body: Node3D, idx: int, num_cp: int) -> void:
 		emit_signal("lap_completed", body)
 
 
-func _build_powerup_rows() -> void:
-	var length := path.curve.get_baked_length()
-	var row_fractions := [0.16, 0.36, 0.58, 0.80]
-	var types := ["SHOCKWAVE", "NITRO", "SHIELD", "LIGHTNING", "MINE"]
+func is_cliff_open_at(s_offset: float, side_sign: float) -> bool:
+	var zones: Array = track_spec.get("cliff_zones", [])
+	if zones.is_empty() or path == null or path.curve == null:
+		return false
+	var total_len := path.curve.get_baked_length()
+	if total_len < 1.0:
+		return false
+	var frac := fposmod(s_offset, total_len) / total_len
+	for z in zones:
+		var z_side := float(z.get("side", 1.0))
+		if z_side * side_sign > 0.0 and frac >= float(z.get("start", 0.0)) and frac <= float(z.get("end", 0.0)):
+			return true
+	return false
 
-	for r_idx in range(row_fractions.size()):
-		var dist := fmod(START_LINE_OFFSET + length * row_fractions[r_idx], length)
+
+func _build_cliff_hills_scenery() -> void:
+	# AAA Photorealistic Cameroon Highlands / Dschang Cliff Road (ZERO cartoon spheres/cylinders!):
+	# - PBR grass & soil embankments using grass_ground.png + savanna_dirt_nor.jpg (triplanar)
+	# - Real PolyHaven 3D cliff formations (namaqualand_cliff_01_1k.gltf) & boulders (boulder_01.gltf)
+	# - Real PolyHaven 3D foliage trees (island_tree_01_1k.gltf & jacaranda_tree.gltf)
+	# - Blur-style illuminated white-orange chevron markers along open cliff drop-offs!
+	var curve := path.curve
+	var total_len := curve.get_baked_length()
+	var hw := track_width * 0.5
+
+	# 1. Realistic Organic PBR Grass & Dirt Embankment Material (muted natural highland tones!)
+	var grass_mat := StandardMaterial3D.new()
+	if ResourceLoader.exists("res://assets/textures/grass_ground.png"):
+		grass_mat.albedo_texture = load("res://assets/textures/grass_ground.png")
+	if ResourceLoader.exists("res://assets/textures/pbr_2k/savanna_dirt_nor.jpg"):
+		grass_mat.normal_enabled = true
+		grass_mat.normal_texture = load("res://assets/textures/pbr_2k/savanna_dirt_nor.jpg")
+		grass_mat.normal_scale = 0.65
+	grass_mat.albedo_color = Color(0.56, 0.60, 0.44)
+	grass_mat.roughness = 0.94
+	grass_mat.uv1_triplanar = true
+	grass_mat.uv1_scale = Vector3(0.065, 0.065, 0.065)
+
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.albedo_texture = CONC_DIFF
+	rock_mat.normal_enabled = true
+	rock_mat.normal_texture = CONC_NOR
+	rock_mat.normal_scale = 0.85
+	rock_mat.albedo_color = Color(0.32, 0.29, 0.26)
+	rock_mat.roughness = 0.92
+	rock_mat.uv1_triplanar = true
+	rock_mat.uv1_scale = Vector3(0.05, 0.05, 0.05)
+
+	var warn_mat := StandardMaterial3D.new()
+	warn_mat.albedo_color = Color(1.0, 0.96, 0.90)
+	warn_mat.emission_enabled = true
+	warn_mat.emission = Color(1.0, 0.78, 0.28)
+	warn_mat.emission_energy_multiplier = 2.6
+
+	# 2. Continuous PBR Grassy Mountain Slopes + Plunging Rocky Cliff Faces on Open Ravines
+	var steps := 140
+	var grass_st := SurfaceTool.new()
+	grass_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cliff_st := SurfaceTool.new()
+	cliff_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	for i in range(steps):
+		var d0 := float(i) * (total_len / float(steps))
+		var d1 := fmod(float(i + 1) * (total_len / float(steps)), total_len)
+		var xf0 := curve.sample_baked_with_rotation(d0)
+		var xf1 := curve.sample_baked_with_rotation(d1)
+		for side_v in [-1.0, 1.0]:
+			var s_sign: float = float(side_v)
+			if is_cliff_open_at(d0, s_sign):
+				var a0 := xf0.origin + xf0.basis.x * (s_sign * (hw - 0.12))
+				var b0 := xf0.origin + xf0.basis.x * (s_sign * (hw + 18.0)) + Vector3(0.0, -32.0, 0.0)
+				var a1 := xf1.origin + xf1.basis.x * (s_sign * (hw - 0.12))
+				var b1 := xf1.origin + xf1.basis.x * (s_sign * (hw + 18.0)) + Vector3(0.0, -32.0, 0.0)
+				var n := (a1 - a0).cross(b0 - a0).normalized()
+				if n.y < 0.0:
+					n = -n
+				cliff_st.set_normal(n); cliff_st.add_vertex(a0)
+				cliff_st.set_normal(n); cliff_st.add_vertex(a1)
+				cliff_st.set_normal(n); cliff_st.add_vertex(b1)
+				cliff_st.set_normal(n); cliff_st.add_vertex(a0)
+				cliff_st.set_normal(n); cliff_st.add_vertex(b1)
+				cliff_st.set_normal(n); cliff_st.add_vertex(b0)
+			else:
+				var h_var0 := 8.5 + sin(float(i) * 0.22) * 4.0 + cos(float(i) * 0.51) * 2.2
+				var h_var1 := 8.5 + sin(float(i + 1) * 0.22) * 4.0 + cos(float(i + 1) * 0.51) * 2.2
+				var g0 := xf0.origin + xf0.basis.x * (s_sign * (hw - 0.65)) + Vector3(0.0, 0.04, 0.0)
+				var g1 := xf0.origin + xf0.basis.x * (s_sign * (hw + 34.0)) + Vector3(0.0, h_var0, 0.0)
+				var h0 := xf1.origin + xf1.basis.x * (s_sign * (hw - 0.65)) + Vector3(0.0, 0.04, 0.0)
+				var h1 := xf1.origin + xf1.basis.x * (s_sign * (hw + 34.0)) + Vector3(0.0, h_var1, 0.0)
+				var gn := (h0 - g0).cross(g1 - g0).normalized()
+				if gn.y < 0.0:
+					gn = -gn
+				grass_st.set_normal(gn); grass_st.add_vertex(g0)
+				grass_st.set_normal(gn); grass_st.add_vertex(h0)
+				grass_st.set_normal(gn); grass_st.add_vertex(h1)
+				grass_st.set_normal(gn); grass_st.add_vertex(g0)
+				grass_st.set_normal(gn); grass_st.add_vertex(h1)
+				grass_st.set_normal(gn); grass_st.add_vertex(g1)
+
+	var grass_mi := MeshInstance3D.new()
+	grass_mi.name = "HillGrassSlopes"
+	grass_mi.mesh = grass_st.commit()
+	grass_mi.material_override = grass_mat
+	add_child(grass_mi)
+
+	var cliff_mi := MeshInstance3D.new()
+	cliff_mi.name = "OpenCliffRockFaces"
+	cliff_mi.mesh = cliff_st.commit()
+	cliff_mi.material_override = rock_mat
+	add_child(cliff_mi)
+
+	# 3. Load Real PolyHaven 3D Photorealistic Assets (Cliffs, Boulders, Trees — WebGL-safe!)
+	var cliff_scene: PackedScene = load("res://assets/environment/props/namaqualand_cliff_01/namaqualand_cliff_01_1k.gltf") as PackedScene if ResourceLoader.exists("res://assets/environment/props/namaqualand_cliff_01/namaqualand_cliff_01_1k.gltf") else null
+	var boulder_scene: PackedScene = load("res://assets/environment/props/boulder_01/boulder_01.gltf") as PackedScene if ResourceLoader.exists("res://assets/environment/props/boulder_01/boulder_01.gltf") else null
+	var tree_a_scene: PackedScene = load("res://assets/environment/props/island_tree_01/island_tree_01_1k.gltf") as PackedScene if ResourceLoader.exists("res://assets/environment/props/island_tree_01/island_tree_01_1k.gltf") else null
+	var tree_b_scene: PackedScene = load("res://assets/environment/props/jacaranda_tree/jacaranda_tree.gltf") as PackedScene if ResourceLoader.exists("res://assets/environment/props/jacaranda_tree/jacaranda_tree.gltf") else null
+
+	# Real 3D Rocky Cliff Formations & Mountain Ridge Wall
+	if cliff_scene != null:
+		for c_i in range(20):
+			var d := fmod(float(c_i) * (total_len / 20.0), total_len)
+			var xf := curve.sample_baked_with_rotation(d)
+			var side_c := -1.0 if (c_i % 2 == 0) else 1.0
+			var c_node := cliff_scene.instantiate() as Node3D
+			if is_cliff_open_at(d, side_c):
+				# Hang dramatic rocky cliff wall BELOW the open ravine edge!
+				c_node.position = xf.origin + xf.basis.x * (side_c * (hw + 9.0)) + Vector3(0.0, -14.0, 0.0)
+				c_node.scale = Vector3.ONE * (4.5 + float(c_i % 3) * 1.2)
+			else:
+				# Towering highland cliff backdrop rising beside the road!
+				c_node.position = xf.origin + xf.basis.x * (side_c * (hw + 22.0 + float(c_i % 3) * 8.0)) + Vector3(0.0, -2.0, 0.0)
+				c_node.scale = Vector3.ONE * (5.2 + float(c_i % 4) * 1.4)
+			c_node.rotation_degrees = Vector3(0.0, float((c_i * 67) % 360), 0.0)
+			_disable_prop_shadows(c_node)
+			add_child(c_node)
+
+	# Real 3D Boulders + Glowing Cliff Edge Warning Beacons
+	for b_i in range(30):
+		var d := fmod(float(b_i) * (total_len / 30.0) + 12.0, total_len)
+		var xf := curve.sample_baked_with_rotation(d)
+		var side_b := -1.0 if (b_i % 2 == 0) else 1.0
+		if is_cliff_open_at(d, side_b):
+			var post := MeshInstance3D.new()
+			var pm := BoxMesh.new()
+			pm.size = Vector3(0.24, 1.35, 0.72)
+			post.mesh = pm
+			post.position = xf.origin + xf.basis.x * (side_b * (hw + 0.35)) + Vector3(0.0, 0.68, 0.0)
+			post.rotation = xf.basis.get_euler()
+			post.material_override = warn_mat
+			post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(post)
+			continue
+		if boulder_scene != null:
+			var b_node := boulder_scene.instantiate() as Node3D
+			var dist_out := hw + 2.8 + float((b_i * 5) % 9)
+			b_node.position = xf.origin + xf.basis.x * (side_b * dist_out) + Vector3(0.0, 0.3 + (dist_out - hw) * 0.18, 0.0)
+			b_node.scale = Vector3.ONE * (1.4 + float(b_i % 4) * 0.65)
+			b_node.rotation_degrees = Vector3(0.0, float((b_i * 83) % 360), 0.0)
+			_disable_prop_shadows(b_node)
+			add_child(b_node)
+
+	# Real Photorealistic Trees (34 balanced instances — AAA foliage, smooth FPS on Intel HD 620!)
+	if tree_a_scene != null or tree_b_scene != null:
+		for ti in range(34):
+			var td := fmod(float(ti) * (total_len / 34.0) + 6.0, total_len)
+			var xf := curve.sample_baked_with_rotation(td)
+			var ts := -1.0 if (ti % 2 == 0) else 1.0
+			if is_cliff_open_at(td, ts):
+				continue
+			var chosen_sc: PackedScene = tree_a_scene if ((ti % 2 == 0 and tree_a_scene != null) or tree_b_scene == null) else tree_b_scene
+			var t_node := chosen_sc.instantiate() as Node3D
+			var dist_out := hw + 5.2 + float((ti * 7) % 14)
+			t_node.position = xf.origin + xf.basis.x * (ts * dist_out) + Vector3(0.0, 0.4 + (dist_out - hw) * 0.20, 0.0)
+			var sc := 1.25 + float(ti % 4) * 0.32
+			t_node.scale = Vector3.ONE * sc
+			t_node.rotation_degrees = Vector3(0.0, float((ti * 53) % 360), 0.0)
+			_disable_prop_shadows(t_node)
+			add_child(t_node)
+
+
+func _disable_prop_shadows(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for ch in node.get_children():
+		_disable_prop_shadows(ch)
+
+
+func _build_powerup_rows() -> void:
+	# Smart Blur-style tactical power-up placement (NOT all types crammed in one row!):
+	# - Varied 2- or 3-lane clusters along strategic straights & corner exits
+	# - Rare THUNDER (Shock) & REPAIR (Wrench) placed on outer / risk-reward lines!
+	var length := path.curve.get_baked_length()
+	var zones := [
+		{"frac": 0.12, "items": [{"lane": -1, "t": "NITRO"}, {"lane": 1, "t": "SHOCKWAVE"}]},
+		{"frac": 0.27, "items": [{"lane": -1, "t": "SHIELD"}, {"lane": 0, "t": "LIGHTNING"}, {"lane": 1, "t": "MINE"}]},
+		{"frac": 0.42, "items": [{"lane": -1, "t": "THUNDER"}, {"lane": 1, "t": "REPAIR"}]},
+		{"frac": 0.57, "items": [{"lane": -1, "t": "SHOCKWAVE"}, {"lane": 0, "t": "NITRO"}, {"lane": 1, "t": "MINE"}]},
+		{"frac": 0.73, "items": [{"lane": -1, "t": "REPAIR"}, {"lane": 1, "t": "THUNDER"}]},
+		{"frac": 0.88, "items": [{"lane": -1, "t": "LIGHTNING"}, {"lane": 0, "t": "SHIELD"}, {"lane": 1, "t": "NITRO"}]},
+	]
+	var lane_step := minf(4.8, track_width * 0.24)
+	for z in zones:
+		var dist := fmod(START_LINE_OFFSET + length * float(z["frac"]), length)
 		var xf := path.curve.sample_baked_with_rotation(dist)
-		for lane in range(-1, 2):
+		for it in z["items"]:
 			var pickup: Area3D = POWERUP_SCRIPT.new()
-			pickup.powerup_type = types[(r_idx * 2 + lane + 5) % types.size()]
-			var local_pos := Vector3(float(lane) * 5.0, 0.95, 0.0)
+			pickup.powerup_type = str(it["t"])
+			var local_pos := Vector3(float(it["lane"]) * lane_step, 0.95, 0.0)
 			pickup.position = xf.origin + xf.basis * local_pos
 			pickup.rotation = xf.basis.get_euler()
 			add_child(pickup)

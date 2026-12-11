@@ -1,0 +1,49 @@
+{
+  "id": "pk8_douala",
+  "name": "PK8 — Douala",
+  "region": "Cameroun • Douala III",
+  "gps_center": { "lat": 4.0470063, "lon": 9.7578107 },
+  "road_width_m": 16.0,
+  "sidewalk_width_m": 4.2,
+  "lookdev_presets": {
+    "DAY": "DOUALA_DAY",
+    "SUNSET": "GOLDEN_HOUR",
+    "NIGHT": "NIGHT_WET"
+  },
+  "sectors": [
+    { "name": "CARREFOUR PK8", "s_start": 0.00, "s_end": 0.18 },
+    { "name": "AXE CITÉ DES PALMIERS", "s_start": 0.18, "s_end": 0.38 },
+    { "name": "BRETELLE KONDI / SONGBIKAKO", "s_start": 0.38, "s_end": 0.56 },
+    { "name": "CARREFOUR ESG-ISTA", "s_start": 0.56, "s_end": 0.72 },
+    { "name": "AXE LOGBABA — BASSA", "s_start": 0.72, "s_end": 0.88 },
+    { "name": "RETOUR NDOKOTI → PK8", "s_start": 0.88, "s_end": 1.00 }
+  ],
+  "secondary_roads": [
+    { "name": "Axe Ndokoti — Carrefour PK8", "s_frac": 0.04, "side": 1, "angle_deg": 86, "width_m": 12.0, "length_m": 78.0, "police_barrier": true },
+    { "name": "Rue Marché PK8", "s_frac": 0.06, "side": -1, "angle_deg": -88, "width_m": 10.5, "length_m": 70.0, "police_barrier": true },
+    { "name": "Entrée Cité des Palmiers", "s_frac": 0.21, "side": 1, "angle_deg": 82, "width_m": 12.5, "length_m": 82.0, "police_barrier": true },
+    { "name": "Rue Kondi Nord", "s_frac": 0.34, "side": -1, "angle_deg": -90, "width_m": 10.0, "length_m": 68.0, "police_barrier": true },
+    { "name": "Carrefour Songbikako", "s_frac": 0.48, "side": 1, "angle_deg": 94, "width_m": 11.5, "length_m": 74.0, "police_barrier": true },
+    { "name": "Avenue ESG-ISTA", "s_frac": 0.62, "side": -1, "angle_deg": -84, "width_m": 12.0, "length_m": 76.0, "police_barrier": true },
+    { "name": "Bretelle Zone Industrielle Bassa", "s_frac": 0.78, "side": 1, "angle_deg": 88, "width_m": 13.0, "length_m": 84.0, "police_barrier": true },
+    { "name": "Rue Logbaba Centre", "s_frac": 0.91, "side": -1, "angle_deg": -90, "width_m": 11.0, "length_m": 72.0, "police_barrier": true }
+  ],
+  "landmarks": [
+    { "name": "PHARMACIE PK8", "s_frac": 0.02, "side": 1, "style": "PHARMACY", "floors": 3, "bg": "#06331B", "accent": "#22E64A" },
+    { "name": "STATION SERVICE PK8", "s_frac": 0.08, "side": 1, "style": "GAS_STATION", "floors": 1, "bg": "#9E1B1E", "accent": "#FFCC29" },
+    { "name": "EXPRESS UNION PK8", "s_frac": 0.03, "side": -1, "style": "BANK", "floors": 3, "bg": "#112448", "accent": "#F5C518" },
+    { "name": "NELSIUS MOTORS DOUALA", "s_frac": 0.11, "side": -1, "style": "COMMERCIAL", "floors": 4, "bg": "#0D1117", "accent": "#22E64A" },
+    { "name": "AGENCE ECOBANK PK8", "s_frac": 0.16, "side": 1, "style": "BANK", "floors": 4, "bg": "#0C3559", "accent": "#4CC9F0" },
+    { "name": "QUINCAILLERIE DU CARREFOUR", "s_frac": 0.25, "side": -1, "style": "COMMERCIAL", "floors": 2, "bg": "#2B1E16", "accent": "#F59E0B" },
+    { "name": "SUPERMARCHÉ CITÉ PALMIERS", "s_frac": 0.28, "side": 1, "style": "COMMERCIAL", "floors": 3, "bg": "#14261C", "accent": "#22E64A" },
+    { "name": "PEOPLE'S PHARMACY PK8", "s_frac": 0.39, "side": 1, "style": "PHARMACY", "floors": 3, "bg": "#06331B", "accent": "#22E64A" },
+    { "name": "BOULANGERIE KONDI", "s_frac": 0.44, "side": -1, "style": "COMMERCIAL", "floors": 2, "bg": "#3A1F12", "accent": "#FBBF24" },
+    { "name": "HÔTEL RÉSIDENCE PK8", "s_frac": 0.53, "side": 1, "style": "RESIDENTIAL", "floors": 5, "bg": "#161B26", "accent": "#E2E8F0" },
+    { "name": "COMPLEXE ESG — ISTA", "s_frac": 0.65, "side": 1, "style": "RESIDENTIAL", "floors": 4, "bg": "#0E294B", "accent": "#38BDF8" },
+    { "name": "STATION LOGBABA EXPRESS", "s_frac": 0.74, "side": -1, "style": "GAS_STATION", "floors": 1, "bg": "#0B3D2E", "accent": "#FACC15" },
+    { "name": "GARAGE AUTO BASSA", "s_frac": 0.82, "side": 1, "style": "WAREHOUSE", "floors": 2, "bg": "#1F242D", "accent": "#F97316" },
+    { "name": "DÉPÔT BTP & MATÉRIAUX PK8", "s_frac": 0.86, "side": -1, "style": "WAREHOUSE", "floors": 2, "bg": "#26221E", "accent": "#EAB308" },
+    { "name": "PHARMACIE DES PALMIERS", "s_frac": 0.94, "side": 1, "style": "PHARMACY", "floors": 3, "bg": "#06331B", "accent": "#22E64A" },
+    { "name": "CARREFOUR PK8 — CENTRE COMMERCIAL", "s_frac": 0.96, "side": -1, "style": "COMMERCIAL", "floors": 4, "bg": "#10141C", "accent": "#22E64A" }
+  ]
+}
