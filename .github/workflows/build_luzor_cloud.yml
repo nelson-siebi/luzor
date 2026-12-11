@@ -1,18 +1,7 @@
-name: Build LUZOR (Android APK + Windows EXE)
+name: Build LUZOR Android APK
 
 on:
   workflow_dispatch:
-    inputs:
-      build_windows:
-        description: 'Build Windows LUZOR.exe'
-        required: false
-        default: true
-        type: boolean
-      build_android:
-        description: 'Build Android LUZOR.apk'
-        required: false
-        default: true
-        type: boolean
   push:
     branches: [ main ]
     paths-ignore:
@@ -25,7 +14,6 @@ env:
 
 jobs:
   build-android:
-    if: github.event_name == 'push' || inputs.build_android == true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout LUZOR repository
@@ -49,11 +37,14 @@ jobs:
 
       - name: Configure Godot Android SDK & Debug Keystore
         run: |
-          mkdir -p ~/.config/godot
-          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" || true
+          mkdir -p ~/.config/godot ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
           cat > ~/.config/godot/editor_settings-4.6.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
           [resource]
+          export/android/java_sdk_path = "${JAVA_HOME}"
           export/android/android_sdk_path = "${ANDROID_HOME}"
           export/android/debug_keystore = "$HOME/.android/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
@@ -72,38 +63,4 @@ jobs:
         with:
           name: LUZOR-Android-APK
           path: build/android/LUZOR.apk
-          retention-days: 14
-
-  build-windows:
-    if: github.event_name == 'push' || inputs.build_windows == true
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout LUZOR repository
-        uses: actions/checkout@v4
-
-      - name: Download Godot 4.6.1 Linux headless & export templates
-        run: |
-          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_RELEASE}
-          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_RELEASE}/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_linux.x86_64.zip"
-          unzip -q godot.zip -d /tmp/godot
-          chmod +x /tmp/godot/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_linux.x86_64
-          curl -sSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_RELEASE}/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_export_templates.tpz"
-          unzip -q templates.tpz -d /tmp/tpl
-          mv /tmp/tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_RELEASE}/
-
-      - name: Import project & Export Windows LUZOR.exe
-        run: |
-          mkdir -p build/windows
-          /tmp/godot/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_linux.x86_64 --headless --import || true
-          /tmp/godot/Godot_v${GODOT_VERSION}-${GODOT_RELEASE}_linux.x86_64 --headless --export-release "Windows Desktop" build/windows/LUZOR.exe
-          cp debloquer_lan.bat build/windows/
-          ls -lh build/windows/LUZOR.exe
-
-      - name: Upload LUZOR Windows Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LUZOR-Windows-EXE
-          path: |
-            build/windows/LUZOR.exe
-            build/windows/debloquer_lan.bat
           retention-days: 14
