@@ -2469,8 +2469,9 @@ func _refresh_career_page() -> void:
 		var eq_car := GameState.get_equipped_car_spec()
 		career_car_lbl.text = "VÉHICULE : %s (%s)" % [str(eq_car.get("name", "Kora Swift")).to_upper(), str(eq_car.get("class", "A"))]
 	if career_track_preview != null and career_track_preview.has_method("set_track"):
-		var ev_track := TrackDatabase.get_track(str(sel_ev.get("track_id", "pk8_douala")))
-		career_track_preview.call("set_track", ev_track)
+		var ev_tid := str(sel_ev.get("track_id", "pk8_douala"))
+		var ev_track := TrackDatabase.get_track(ev_tid)
+		career_track_preview.call("set_track", ev_tid, ev_track.get("points", []))
 	if career_launch_btn != null:
 		career_launch_btn.text = "LANCER : %s" % str(sel_ev["title"]).to_upper()
 
