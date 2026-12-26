@@ -432,34 +432,35 @@ void fragment() {
 	# 4. BOTTOM-CENTER PRO 3-SLOT POWERUP DECK + ACTIVE BUFF TIMERS
 	var deck_wrap := VBoxContainer.new()
 	deck_wrap.anchor_left = 0.5
-	deck_wrap.anchor_right = 0.5
+	deck_wrap.anchor_left = 0.0
+	deck_wrap.anchor_right = 0.0
 	deck_wrap.anchor_top = 1.0
 	deck_wrap.anchor_bottom = 1.0
-	deck_wrap.offset_left = -225
-	deck_wrap.offset_right = 225
-	deck_wrap.offset_top = -112
-	deck_wrap.offset_bottom = -30
+	deck_wrap.offset_left = 22
+	deck_wrap.offset_right = 368
+	deck_wrap.offset_top = -94
+	deck_wrap.offset_bottom = -28
 	deck_wrap.alignment = BoxContainer.ALIGNMENT_END
-	deck_wrap.add_theme_constant_override("separation", 6)
+	deck_wrap.add_theme_constant_override("separation", 5)
 	add_child(deck_wrap)
 
 	# Active Buff Bars (Shield & Nitro duration)
 	var buffs_row := HBoxContainer.new()
-	buffs_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	buffs_row.add_theme_constant_override("separation", 14)
+	buffs_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	buffs_row.add_theme_constant_override("separation", 12)
 	deck_wrap.add_child(buffs_row)
 
 	shield_buff_box = HBoxContainer.new()
 	shield_buff_box.visible = false
 	var s_lbl := Label.new()
 	s_lbl.text = "BOUCLIER "
-	s_lbl.add_theme_font_size_override("font_size", 12)
-	s_lbl.add_theme_color_override("font_color", Color(0.15, 1.0, 0.52))
+	s_lbl.add_theme_font_size_override("font_size", 11)
+	s_lbl.add_theme_color_override("font_color", Color(0.133, 0.902, 0.290))
 	shield_buff_box.add_child(s_lbl)
 	shield_buff_bar = ProgressBar.new()
 	shield_buff_bar.max_value = 100.0
 	shield_buff_bar.show_percentage = false
-	shield_buff_bar.custom_minimum_size = Vector2(120, 10)
+	shield_buff_bar.custom_minimum_size = Vector2(110, 8)
 	shield_buff_box.add_child(shield_buff_bar)
 	buffs_row.add_child(shield_buff_box)
 
@@ -467,33 +468,33 @@ void fragment() {
 	nitro_buff_box.visible = false
 	var n_lbl := Label.new()
 	n_lbl.text = "NITRO "
-	n_lbl.add_theme_font_size_override("font_size", 12)
+	n_lbl.add_theme_font_size_override("font_size", 11)
 	n_lbl.add_theme_color_override("font_color", Color(1.0, 0.52, 0.12))
 	nitro_buff_box.add_child(n_lbl)
 	nitro_buff_bar = ProgressBar.new()
 	nitro_buff_bar.max_value = 100.0
 	nitro_buff_bar.show_percentage = false
-	nitro_buff_bar.custom_minimum_size = Vector2(120, 10)
+	nitro_buff_bar.custom_minimum_size = Vector2(110, 8)
 	nitro_buff_box.add_child(nitro_buff_bar)
 	buffs_row.add_child(nitro_buff_box)
 
 	var slots_row := HBoxContainer.new()
-	slots_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	slots_row.add_theme_constant_override("separation", 10)
+	slots_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	slots_row.add_theme_constant_override("separation", 8)
 	deck_wrap.add_child(slots_row)
 
 	for i in range(3):
 		var sp := PanelContainer.new()
-		sp.custom_minimum_size = Vector2(138, 46)
+		sp.custom_minimum_size = Vector2(106, 38)
 		var st := StyleBoxFlat.new()
-		st.bg_color = Color(0.08, 0.11, 0.17, 0.78)
-		st.border_color = Color(0.32, 0.45, 0.60, 0.55)
-		st.set_border_width_all(2)
-		st.set_corner_radius_all(9)
-		st.content_margin_left = 10
-		st.content_margin_right = 10
-		st.content_margin_top = 6
-		st.content_margin_bottom = 6
+		st.bg_color = Color(0.05, 0.06, 0.09, 0.64)
+		st.border_color = Color(0.553, 0.600, 0.682, 0.28)
+		st.set_border_width_all(1)
+		st.set_corner_radius_all(7)
+		st.content_margin_left = 8
+		st.content_margin_right = 8
+		st.content_margin_top = 4
+		st.content_margin_bottom = 4
 		sp.add_theme_stylebox_override("panel", st)
 		slots_row.add_child(sp)
 		slot_panels.append(sp)
@@ -507,9 +508,9 @@ void fragment() {
 		sv.add_child(top_r)
 
 		var kl := Label.new()
-		kl.text = "[%d]" % (i + 1)
-		kl.add_theme_font_size_override("font_size", 11)
-		kl.add_theme_color_override("font_color", Color(0.65, 0.78, 0.90))
+		kl.text = "%d" % (i + 1)
+		kl.add_theme_font_size_override("font_size", 10)
+		kl.add_theme_color_override("font_color", Color(0.553, 0.600, 0.682))
 		top_r.add_child(kl)
 		slot_key_labels.append(kl)
 
@@ -517,16 +518,16 @@ void fragment() {
 		rl.text = ""
 		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		rl.add_theme_font_size_override("font_size", 10)
+		rl.add_theme_font_size_override("font_size", 9)
 		rl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
 		top_r.add_child(rl)
 		slot_role_labels.append(rl)
 
 		var nl := Label.new()
-		nl.text = "VIDE"
+		nl.text = "—"
 		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		nl.add_theme_font_size_override("font_size", 16)
-		nl.add_theme_color_override("font_color", Color(0.45, 0.52, 0.62))
+		nl.add_theme_font_size_override("font_size", 12)
+		nl.add_theme_color_override("font_color", Color(0.553, 0.600, 0.682, 0.72))
 		sv.add_child(nl)
 		slot_name_labels.append(nl)
 

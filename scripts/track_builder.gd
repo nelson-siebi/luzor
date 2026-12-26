@@ -1193,12 +1193,28 @@ func _build_savanna_mesas() -> void:
 	rng.seed = 404
 	var length := path.curve.get_baked_length()
 	var mesa_mat := StandardMaterial3D.new()
-	mesa_mat.albedo_color = Color(0.68, 0.36, 0.18)
+	mesa_mat.albedo_color = Color(0.76, 0.44, 0.25)
 	mesa_mat.roughness = 0.92
+	mesa_mat.uv1_triplanar = true
+	mesa_mat.uv1_scale = Vector3(0.06, 0.06, 0.06)
+	if ResourceLoader.exists("res://assets/textures/pbr_2k/savanna_dirt_diff.jpg"):
+		mesa_mat.albedo_texture = load("res://assets/textures/pbr_2k/savanna_dirt_diff.jpg") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/pbr_2k/savanna_dirt_nor.jpg"):
+		mesa_mat.normal_enabled = true
+		mesa_mat.normal_texture = load("res://assets/textures/pbr_2k/savanna_dirt_nor.jpg") as Texture2D
+		mesa_mat.normal_scale = 1.65
 
 	var spire_mat := StandardMaterial3D.new()
-	spire_mat.albedo_color = Color(0.36, 0.25, 0.20)
+	spire_mat.albedo_color = Color(0.46, 0.34, 0.28)
 	spire_mat.roughness = 0.94
+	spire_mat.uv1_triplanar = true
+	spire_mat.uv1_scale = Vector3(0.08, 0.08, 0.08)
+	if ResourceLoader.exists("res://assets/textures/pbr/concrete_diff.jpg"):
+		spire_mat.albedo_texture = load("res://assets/textures/pbr/concrete_diff.jpg") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/pbr/concrete_nor.jpg"):
+		spire_mat.normal_enabled = true
+		spire_mat.normal_texture = load("res://assets/textures/pbr/concrete_nor.jpg") as Texture2D
+		spire_mat.normal_scale = 2.0
 
 	for i in range(34):
 		var dist := float(i) * (length / 34.0)

@@ -1320,7 +1320,7 @@ func _build_page_circuits() -> Control:
 
 	# Bottom Horizontal GT7 Layout Cards Row with Live White Vector Outlines!
 	var cards_h := HBoxContainer.new()
-	cards_h.add_theme_constant_override("separation", 16)
+	cards_h.add_theme_constant_override("separation", 10)
 	cards_h.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(cards_h)
 
@@ -1328,17 +1328,17 @@ func _build_page_circuits() -> Control:
 		var tid: String = t["id"]
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.custom_minimum_size = Vector2(260, 178)
-		card.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.70, 10, 14))
+		card.custom_minimum_size = Vector2(180, 166)
+		card.add_theme_stylebox_override("panel", LuzorTheme.make_glass_panel(false, 0.70, 10, 12))
 		cards_h.add_child(card)
 		circuit_cards[tid] = card
 
 		var cv := VBoxContainer.new()
-		cv.add_theme_constant_override("separation", 6)
+		cv.add_theme_constant_override("separation", 5)
 		card.add_child(cv)
 
 		var outline := TrackOutlineView.new()
-		outline.custom_minimum_size = Vector2(0, 82)
+		outline.custom_minimum_size = Vector2(0, 72)
 		outline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		outline.set_track_spec(t, tid == GameState.selected_track_id)
 		cv.add_child(outline)
@@ -1347,7 +1347,7 @@ func _build_page_circuits() -> Control:
 		var nm := Label.new()
 		nm.text = str(t["name"]).to_upper()
 		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		nm.add_theme_font_size_override("font_size", 15)
+		nm.add_theme_font_size_override("font_size", 13)
 		nm.add_theme_color_override("font_color", LuzorTheme.COL_TEXT)
 		cv.add_child(nm)
 

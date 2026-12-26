@@ -83,39 +83,32 @@ func build(harbor_hdri: Texture2D) -> void:
 
 	var arch_mat := StandardMaterial3D.new()
 	arch_mat.albedo_color = LuzorTheme.COL_GRAPHITE
-	arch_mat.metallic = 0.60
-	arch_mat.roughness = 0.34
+	arch_mat.metallic = 0.45
+	arch_mat.roughness = 0.42
 	var led_mat := StandardMaterial3D.new()
 	led_mat.albedo_color = LuzorTheme.COL_TEXT
 	led_mat.emission_enabled = true
-	led_mat.emission = Color(0.86, 0.94, 0.90)
-	led_mat.emission_energy_multiplier = 2.0
-	for arch_i in range(6):
-		var ang := deg_to_rad(-110.0 + float(arch_i) * 44.0)
+	led_mat.emission = Color(0.86, 0.92, 0.96)
+	led_mat.emission_energy_multiplier = 0.95
+	# Architectural hangar columns placed cleanly on the studio perimeter (never crossing car centerline!)
+	for ang_deg in [-132.0, -76.0, 76.0, 132.0]:
+		var ang := deg_to_rad(float(ang_deg))
 		var pillar := MeshInstance3D.new()
 		var pm := BoxMesh.new()
-		pm.size = Vector3(0.75, 8.5, 1.2)
+		pm.size = Vector3(1.1, 9.0, 1.4)
 		pillar.mesh = pm
-		pillar.position = Vector3(sin(ang) * 14.5, 4.0, cos(ang) * 14.5)
+		pillar.position = Vector3(sin(ang) * 18.0, 4.2, cos(ang) * 18.0)
 		pillar.rotation.y = ang
 		pillar.material_override = arch_mat
 		add_child(pillar)
 
-		var strip := MeshInstance3D.new()
-		var sm := BoxMesh.new()
-		sm.size = Vector3(0.12, 5.2, 0.12)
-		strip.mesh = sm
-		strip.position = Vector3(sin(ang) * 13.7, 3.2, cos(ang) * 13.7)
-		strip.rotation.y = ang
-		strip.material_override = led_mat
-		add_child(strip)
-
-	for bar_z in [-3.5, 0.0, 3.5]:
+	# Overhead architectural studio softbox light panels
+	for bar_z in [-3.6, 0.0, 3.6]:
 		var ceil_bar := MeshInstance3D.new()
 		var cbm := BoxMesh.new()
-		cbm.size = Vector3(9.5, 0.12, 0.34)
+		cbm.size = Vector3(9.5, 0.10, 0.42)
 		ceil_bar.mesh = cbm
-		ceil_bar.position = Vector3(0.0, 6.2, bar_z)
+		ceil_bar.position = Vector3(0.0, 6.4, bar_z)
 		ceil_bar.material_override = led_mat
 		add_child(ceil_bar)
 
@@ -124,58 +117,36 @@ func build(harbor_hdri: Texture2D) -> void:
 
 	var disc := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 3.45
-	cyl.bottom_radius = 3.72
-	cyl.height = 0.18
+	cyl.top_radius = 3.15
+	cyl.bottom_radius = 3.35
+	cyl.height = 0.14
 	cyl.radial_segments = 48
 	disc.mesh = cyl
-	disc.position = Vector3(0, -0.09, 0)
+	disc.position = Vector3(0, -0.10, 0)
 	var dmat := StandardMaterial3D.new()
-	dmat.albedo_color = Color(0.075, 0.088, 0.115)
-	dmat.metallic = 0.80
-	dmat.roughness = 0.18
+	dmat.albedo_color = Color(0.06, 0.072, 0.095)
+	dmat.metallic = 0.62
+	dmat.roughness = 0.24
 	disc.material_override = dmat
 	turntable.add_child(disc)
 
+	# Subtle brushed-steel & electric trim ring flush with studio floor (never bleeds over bottom UI!)
 	var rim := MeshInstance3D.new()
 	var tor := TorusMesh.new()
-	tor.inner_radius = 3.43
-	tor.outer_radius = 3.49
+	tor.inner_radius = 3.12
+	tor.outer_radius = 3.155
 	tor.rings = 48
 	rim.mesh = tor
-	rim.position = Vector3(0, 0.01, 0)
+	rim.position = Vector3(0, -0.025, 0)
 	var rmat := StandardMaterial3D.new()
-	rmat.albedo_color = LuzorTheme.COL_ACCENT
+	rmat.albedo_color = Color(0.18, 0.42, 0.28)
+	rmat.metallic = 0.75
+	rmat.roughness = 0.30
 	rmat.emission_enabled = true
 	rmat.emission = LuzorTheme.COL_ACCENT
-	rmat.emission_energy_multiplier = 2.0
+	rmat.emission_energy_multiplier = 0.32
 	rim.material_override = rmat
 	turntable.add_child(rim)
-
-	var studio_fx := GPUParticles3D.new()
-	studio_fx.amount = 36
-	studio_fx.lifetime = 4.5
-	studio_fx.position = Vector3(0.0, 1.4, 0.0)
-	var spm := ParticleProcessMaterial.new()
-	spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	spm.emission_box_extents = Vector3(6.5, 2.2, 6.5)
-	spm.gravity = Vector3(0.0, 0.12, 0.0)
-	spm.initial_velocity_min = 0.06
-	spm.initial_velocity_max = 0.22
-	spm.scale_min = 0.022
-	spm.scale_max = 0.055
-	spm.color = Color(0.75, 0.96, 0.84, 0.55)
-	studio_fx.process_material = spm
-	var s_quad := QuadMesh.new()
-	s_quad.size = Vector2(0.07, 0.07)
-	var s_qmat := StandardMaterial3D.new()
-	s_qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	s_qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	s_qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	s_qmat.albedo_color = Color(0.85, 0.97, 0.90, 0.65)
-	s_quad.material = s_qmat
-	studio_fx.draw_pass_1 = s_quad
-	add_child(studio_fx)
 
 	cam_pivot = Node3D.new()
 	add_child(cam_pivot)
