@@ -93,7 +93,8 @@ const SFX_SCRAPE = preload("res://assets/audio/scrape.wav")
 const SFX_PICKUP = preload("res://assets/audio/packs/combat_powerups/powerUp7.ogg")
 const SFX_NITRO = preload("res://assets/audio/packs/engines_nitro/spaceEngineLarge_000.ogg")
 const SFX_IMPACT = preload("res://assets/audio/packs/impacts/impactMetal_heavy_000.ogg")
-const SFX_SHOCKWAVE = preload("res://assets/audio/packs/combat_powerups/phaserUp4.ogg")
+const SFX_SHOCKWAVE = preload("res://assets/audio/shockwave.wav")
+const SFX_THUNDER = preload("res://assets/audio/explosion.wav")
 const SFX_ZAP = preload("res://assets/audio/packs/combat_powerups/zap1.ogg")
 
 # Explicit Kinematic State (never fights physics triangle seams!)
@@ -360,20 +361,25 @@ func apply_collision_response(push_offset: Vector3, delta_vel: Vector3, yaw_vel_
 
 	if intensity > 0.8:
 		var local_c := global_transform.affine_inverse() * contact_world
-		cam_trauma = minf(1.0, cam_trauma + clampf(intensity * 0.06, 0.07, 0.45))
-		visual_heave_vel -= clampf(intensity * 0.22, 0.2, 1.4)
+		cam_trauma = minf(1.0, cam_trauma + clampf(intensity * 0.085, 0.10, 0.62))
+		visual_heave_vel -= clampf(intensity * 0.28, 0.25, 1.8)
 		var local_impulse := global_transform.basis.inverse() * delta_vel
-		cam_jolt += Vector3(-local_impulse.x * 0.032, 0.06, -local_impulse.z * 0.038).clamp(Vector3(-0.3, -0.15, -0.3), Vector3(0.3, 0.3, 0.3))
+		cam_jolt += Vector3(-local_impulse.x * 0.042, 0.08, -local_impulse.z * 0.048).clamp(Vector3(-0.38, -0.18, -0.38), Vector3(0.38, 0.36, 0.38))
 		if wall_sparks:
 			wall_sparks.position = Vector3(clampf(local_c.x, -1.0, 1.0), 0.45, clampf(local_c.z, -2.1, 2.1))
 			wall_sparks.emitting = true
-			spark_hold_timer = 0.25
+			spark_hold_timer = 0.32
 		if impact_cooldown <= 0.0:
 			impact_cooldown = 0.16
-			var vol := lerpf(-16.0, -2.0, clampf(intensity / 9.0, 0.0, 1.0))
+			var vol := lerpf(-14.0, -1.0, clampf(intensity / 8.5, 0.0, 1.0))
 			_play_sfx(SFX_CRASH_LIST[randi() % SFX_CRASH_LIST.size()], vol, 0.08)
-			if intensity > 7.0:
-				_play_sfx(SFX_GLASS, vol - 4.0, 0.1)
+			if intensity > 5.0:
+				_play_sfx(SFX_GLASS, vol - 3.5, 0.10)
+			if not OS.has_feature("web"):
+				var pads := Input.get_connected_joypads()
+				if not pads.is_empty():
+					var str_h := clampf(intensity / 10.0, 0.2, 0.9)
+					Input.start_joy_vibration(pads[0], str_h * 0.65, str_h, 0.18)
 		if shield_timer <= 0.0:
 			health = maxf(5.0, health - intensity * 0.45)
 
@@ -1233,10 +1239,16 @@ func _activate_powerup(is_rear: bool = false) -> void:
 			emit_signal("repair_triggered", self)
 			_play_weapon_sfx(SFX_PICKUP, -3.5, 0.12)
 		"THUNDER":
-			# Blur Shock / Tonnerre: launches 3 crackling blue lightning domes far ahead onto the leader's path!
-			cam_trauma = minf(1.0, cam_trauma + 0.22)
+			# Tropical Storm Thunder: atmospheric sky flash + deep storm thunderclap + 3 lightning strikes ahead!
+			cam_trauma = minf(1.0, cam_trauma + 0.36)
+			cam_jolt += Vector3(0, 0.10, -0.08)
 			emit_signal("thunder_triggered", self)
-			_play_weapon_sfx(SFX_SHOCKWAVE, -1.5, 0.06)
+			_play_weapon_sfx(SFX_THUNDER, -1.0, 0.05)
+			_play_weapon_sfx(SFX_ZAP, -4.5, 0.08)
+			if not OS.has_feature("web"):
+				var pads := Input.get_connected_joypads()
+				if not pads.is_empty():
+					Input.start_joy_vibration(pads[0], 0.55, 0.85, 0.24)
 
 	for i in range(3):
 		if powerup_slots[i] != "":

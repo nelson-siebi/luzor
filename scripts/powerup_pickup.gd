@@ -77,16 +77,16 @@ func _ready() -> void:
 	holder = Node3D.new()
 	add_child(holder)
 
-	# 1. Sleek Blur-style luminous vertical aura (clean, never cartoonish!)
+	# 1. Sleek low-profile tactical ground aura (integrates cleanly on wet asphalt)
 	beam = MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.08
-	cyl.bottom_radius = 0.52
-	cyl.height = 5.2
+	cyl.top_radius = 0.06
+	cyl.bottom_radius = 0.42
+	cyl.height = 2.6
 	cyl.cap_top = false
 	cyl.cap_bottom = false
 	beam.mesh = cyl
-	beam.position = Vector3(0, 1.9, 0)
+	beam.position = Vector3(0, 0.55, 0)
 	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var bm := ShaderMaterial.new()
 	bm.shader = _get_beam_shader()
@@ -94,33 +94,34 @@ func _ready() -> void:
 	beam.material_override = bm
 	add_child(beam)
 
-	# 2. Glowing ground ring and asphalt pool
+	# 2. Grounded tactical tarmac ring
 	ring = MeshInstance3D.new()
 	var tor := TorusMesh.new()
-	tor.inner_radius = 1.6
-	tor.outer_radius = 1.95
+	tor.inner_radius = 1.45
+	tor.outer_radius = 1.72
 	ring.mesh = tor
 	ring.position = Vector3(0, -0.85, 0)
 	ring_mat = StandardMaterial3D.new()
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	ring_mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
+	ring_mat.albedo_color = Color(color.r, color.g, color.b, 0.72)
 	ring.material_override = ring_mat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
 
-	# 3. High-presence 3D rotating core
+	# 3. Compact 3D rotating core
 	core = _build_core(powerup_type, color)
-	core.position = Vector3(0, 0.25, 0)
+	core.position = Vector3(0, 0.12, 0)
+	core.scale = Vector3(0.72, 0.72, 0.72)
 	holder.add_child(core)
 
-	# 4. Bold 2.2m holographic billboard icon
+	# 4. Crisp 1.35m tactical holographic icon
 	var icon := MeshInstance3D.new()
 	var quad := QuadMesh.new()
-	quad.size = Vector2(2.1, 2.1)
+	quad.size = Vector2(1.35, 1.35)
 	icon.mesh = quad
-	icon.position = Vector3(0, 1.95, 0)
+	icon.position = Vector3(0, 1.35, 0)
 	icon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var im := ShaderMaterial.new()
 	im.shader = _get_icon_shader()
@@ -129,23 +130,23 @@ func _ready() -> void:
 	icon.material_override = im
 	holder.add_child(icon)
 
-	# 5. Large high-contrast billboard text (readable from 160m)
+	# 5. Subtle clean tactical label (visible at mid-range, zero arcade brackets)
 	label = Label3D.new()
-	label.text = "[ %s ]" % display_name(powerup_type)
-	label.position = Vector3(0, 3.25, 0)
+	label.text = display_name(powerup_type)
+	label.position = Vector3(0, 2.28, 0)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.font_size = 76
-	label.pixel_size = 0.007
-	label.outline_size = 18
-	label.modulate = color.lightened(0.45)
-	label.outline_modulate = Color(0.02, 0.03, 0.05, 0.95)
-	label.visibility_range_end = 160.0
+	label.font_size = 44
+	label.pixel_size = 0.0062
+	label.outline_size = 10
+	label.modulate = Color(0.95, 0.97, 0.99, 0.92)
+	label.outline_modulate = Color(0.03, 0.04, 0.06, 0.92)
+	label.visibility_range_end = 82.0
 	holder.add_child(label)
 
 	light = OmniLight3D.new()
 	light.light_color = color
-	light.light_energy = 3.2
-	light.omni_range = 9.5
+	light.light_energy = 2.0
+	light.omni_range = 7.2
 	light.shadow_enabled = false
 	add_child(light)
 
@@ -343,11 +344,11 @@ uniform vec4 beam_color : source_color = vec4(1.0);
 varying float vy;
 void vertex() { vy = VERTEX.y; }
 void fragment() {
-	float t = clamp((vy + 7.0) / 14.0, 0.0, 1.0);
-	float fade = pow(1.0 - t, 1.6);
-	float soft = pow(abs(dot(NORMAL, VIEW)), 1.3);
-	ALBEDO = beam_color.rgb * 2.2;
-	ALPHA = fade * soft * 0.55 * (0.85 + 0.15 * sin(TIME * 3.5 + vy * 0.8));
+	float t = clamp((vy + 1.3) / 2.6, 0.0, 1.0);
+	float fade = pow(1.0 - t, 1.8);
+	float soft = pow(abs(dot(NORMAL, VIEW)), 1.4);
+	ALBEDO = beam_color.rgb * 1.45;
+	ALPHA = fade * soft * 0.36 * (0.88 + 0.12 * sin(TIME * 3.5 + vy * 1.2));
 }
 """
 	return _beam_shader
@@ -397,7 +398,7 @@ void fragment() {
 		float border = smoothstep(0.14, 0.02, abs(hex));
 		float inner = smoothstep(0.0, -0.15, hex) * 0.45;
 		glyph = border + inner;
-	} else if (glyph_id == 4) { // LIGHTNING: sharp jagged thunderbolt
+	} else if (glyph_id == 4) { // LIGHTNING / THUNDER: sharp jagged thunderbolt
 		float seg1 = abs(p.x - p.y * 0.55 + 0.12);
 		float seg2 = abs(p.x + p.y * 0.55 - 0.12);
 		glyph = (smoothstep(0.16, 0.02, seg1) + smoothstep(0.16, 0.02, seg2)) * step(abs(p.y), 0.68);
@@ -407,11 +408,15 @@ void fragment() {
 		float cross2 = min(abs(p.x + p.y), abs(p.x - p.y)) * 0.707;
 		float prongs = min(cross1, cross2);
 		glyph = smoothstep(0.12, 0.01, r_circ) + smoothstep(0.14, 0.01, prongs) * step(dist_c, 0.78) + smoothstep(0.22, 0.08, dist_c);
+	} else if (glyph_id == 6) { // REPAIR: crisp medical/mechanic cross
+		float bar_v = sd_round_box(p, vec2(0.16, 0.52), 0.04);
+		float bar_h = sd_round_box(p, vec2(0.52, 0.16), 0.04);
+		glyph = smoothstep(0.05, -0.02, min(bar_v, bar_h));
 	}
 
 	float pulse = 0.90 + 0.10 * sin(TIME * 4.5);
 	vec3 neon_color = mix(glow_color.rgb, vec3(1.0), clamp(glyph * 0.5, 0.0, 1.0));
-	vec3 final_color = mix(vec3(0.03, 0.05, 0.08), neon_color * 1.6, clamp(outer_ring + glyph, 0.0, 1.0));
+	vec3 final_color = mix(vec3(0.03, 0.05, 0.08), neon_color * 1.45, clamp(outer_ring + glyph, 0.0, 1.0));
 
 	float total_alpha = clamp(disc_bg + outer_ring * 0.95 + glyph * 1.0, 0.0, 1.0) * pulse;
 	ALBEDO = final_color;

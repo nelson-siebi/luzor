@@ -15,8 +15,11 @@ const METAL_NOR_PATH := "res://assets/textures/pbr_2k/corrugated_metal_nor.jpg"
 const METAL_ROUGH_PATH := "res://assets/textures/pbr_2k/corrugated_metal_rough.jpg"
 
 var night_emissives: Array[StandardMaterial3D] = []
+var interior_emissives: Array[StandardMaterial3D] = []
 
 var _glass_mat: StandardMaterial3D
+var _storefront_mat: StandardMaterial3D
+var _pharmacy_cross_mat: StandardMaterial3D
 var _metal_mat: StandardMaterial3D
 var _dark_frame_mat: StandardMaterial3D
 var _wall_mats: Array[StandardMaterial3D] = []
@@ -29,7 +32,7 @@ func build_district(
 	night_factor: float = 0.0
 ) -> void:
 	name = "UrbanDistrictStudio"
-	_init_shared_materials()
+	_init_shared_materials(night_factor)
 
 	var road_w: float = float(manifest.get("road_width_m", 16.0))
 	var sw_w: float = float(manifest.get("sidewalk_width_m", 4.2))
@@ -77,47 +80,81 @@ func build_district(
 
 	# 3. Populate Secondary Streets so looking down any intersection shows real neighborhood depth!
 	_build_secondary_street_buildings(secondary_junctions, night_factor)
-	# 4. Douala tropical avenue trees & palms along sidewalks to break geometric lines
+	# 4. Douala tropical avenue palms along sidewalks to break geometric lines
 	_build_tropical_avenue_trees(curve, road_w, sw_w, sec_roads)
 
 
 func apply_lighting_state(night_factor: float) -> void:
 	for em in night_emissives:
 		if em != null:
-			em.emission_energy_multiplier = 0.35 + night_factor * 3.6
+			em.emission_energy_multiplier = 0.45 + night_factor * 3.4
+	for iem in interior_emissives:
+		if iem != null:
+			var base_e: float = float(iem.get_meta("base_energy", 0.9))
+			iem.emission_energy_multiplier = lerpf(0.08, base_e, clampf(night_factor, 0.0, 1.0))
 
 
-func _init_shared_materials() -> void:
+func _init_shared_materials(night_factor: float = 0.0) -> void:
+	# Upper-floor reflective glass with subtle warm lived-in glow at dusk/night (never dead black holes)
 	_glass_mat = StandardMaterial3D.new()
-	_glass_mat.albedo_color = Color(0.07, 0.11, 0.15)
-	_glass_mat.metallic = 0.12
-	_glass_mat.roughness = 0.06
+	_glass_mat.albedo_color = Color(0.11, 0.15, 0.20)
+	_glass_mat.metallic = 0.15
+	_glass_mat.roughness = 0.10
 	_glass_mat.clearcoat_enabled = true
-	_glass_mat.clearcoat = 0.9
+	_glass_mat.clearcoat = 0.85
+	_glass_mat.emission_enabled = true
+	_glass_mat.emission = Color(0.95, 0.72, 0.44)
+	_glass_mat.set_meta("base_energy", 0.55)
+	_glass_mat.emission_energy_multiplier = lerpf(0.06, 0.55, clampf(night_factor, 0.0, 1.0))
+	interior_emissives.append(_glass_mat)
 
+	# Ground-floor active Douala shopfronts: warm tungsten interior illumination visible day & night
+	_storefront_mat = StandardMaterial3D.new()
+	_storefront_mat.albedo_color = Color(0.18, 0.16, 0.14)
+	_storefront_mat.metallic = 0.10
+	_storefront_mat.roughness = 0.12
+	_storefront_mat.clearcoat_enabled = true
+	_storefront_mat.clearcoat = 0.85
+	_storefront_mat.emission_enabled = true
+	_storefront_mat.emission = Color(1.0, 0.76, 0.42)
+	_storefront_mat.set_meta("base_energy", 1.35)
+	_storefront_mat.emission_energy_multiplier = lerpf(0.14, 1.35, clampf(night_factor, 0.0, 1.0))
+	interior_emissives.append(_storefront_mat)
+
+	# Iconic Cameroonian Pharmacy glowing green cross (#22E64A)
+	_pharmacy_cross_mat = StandardMaterial3D.new()
+	_pharmacy_cross_mat.albedo_color = Color(0.133, 0.902, 0.290)
+	_pharmacy_cross_mat.emission_enabled = true
+	_pharmacy_cross_mat.emission = Color(0.133, 0.902, 0.290)
+	_pharmacy_cross_mat.emission_energy_multiplier = 0.65 + night_factor * 3.8
+	night_emissives.append(_pharmacy_cross_mat)
+
+	# Weathered corrugated metal awning — coarser UV scale + matte-satin roughness kills night moire!
 	_metal_mat = StandardMaterial3D.new()
 	var m_diff: Texture2D = (load(METAL_DIFF_PATH) as Texture2D) if ResourceLoader.exists(METAL_DIFF_PATH) else CONC_DIFF
 	var m_nor: Texture2D = (load(METAL_NOR_PATH) as Texture2D) if ResourceLoader.exists(METAL_NOR_PATH) else CONC_NOR
 	var m_rough: Texture2D = (load(METAL_ROUGH_PATH) as Texture2D) if ResourceLoader.exists(METAL_ROUGH_PATH) else CONC_ROUGH
 	_metal_mat.albedo_texture = m_diff
+	_metal_mat.albedo_color = Color(0.76, 0.72, 0.68)
 	_metal_mat.normal_enabled = (m_nor != null)
 	_metal_mat.normal_texture = m_nor
+	_metal_mat.normal_scale = 0.42
 	_metal_mat.roughness_texture = m_rough
-	_metal_mat.metallic = 0.68
-	_metal_mat.roughness = 0.46
+	_metal_mat.metallic = 0.45
+	_metal_mat.roughness = 0.62
 	_metal_mat.uv1_triplanar = true
-	_metal_mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
+	_metal_mat.uv1_scale = Vector3(0.18, 0.18, 0.18)
 
 	_dark_frame_mat = StandardMaterial3D.new()
-	_dark_frame_mat.albedo_color = Color(0.11, 0.12, 0.14)
-	_dark_frame_mat.metallic = 0.60
-	_dark_frame_mat.roughness = 0.38
+	_dark_frame_mat.albedo_color = Color(0.14, 0.15, 0.18)
+	_dark_frame_mat.metallic = 0.50
+	_dark_frame_mat.roughness = 0.42
 
 	var palette := [
 		Color(0.84, 0.78, 0.69), # Warm Douala plaster
 		Color(0.73, 0.75, 0.77), # Urban concrete
-		Color(0.82, 0.66, 0.50), # Warm ochre
-		Color(0.24, 0.27, 0.31), # Modern dark graphite
+		Color(0.84, 0.65, 0.48), # Warm ochre / laterite plaster
+		Color(0.68, 0.77, 0.74), # Coastal pastel mint-concrete
 		Color(0.78, 0.76, 0.64), # Pale sand
 	]
 	for col in palette:
@@ -176,12 +213,12 @@ func _spawn_landmark(f: Dictionary, road_w: float, sw_w: float, lm: Dictionary, 
 	# Front face toward road is along -side * X
 	var face_x := -side * (bd * 0.5)
 
-	# Ground-floor reflective storefront glass + concrete columns
+	# Ground-floor reflective + warmly lit Douala storefront glass + concrete columns
 	var sf := MeshInstance3D.new()
 	var sfm := BoxMesh.new()
 	sfm.size = Vector3(0.08, 3.2, bw - 0.9)
 	sf.mesh = sfm
-	sf.material_override = _glass_mat
+	sf.material_override = _storefront_mat
 	sf.position = Vector3(face_x - side * 0.05, 1.65, 0.0)
 	root.add_child(sf)
 
@@ -250,10 +287,10 @@ func _spawn_landmark(f: Dictionary, road_w: float, sw_w: float, lm: Dictionary, 
 		for rot_z in [0.0, 90.0]:
 			var cross := MeshInstance3D.new()
 			var cm := BoxMesh.new()
-			cm.size = Vector3(0.18, 1.15, 0.34)
+			cm.size = Vector3(0.22, 1.25, 0.36)
 			cross.mesh = cm
-			cross.material_override = led_mat
-			cross.position = Vector3(face_x - side * 0.95, 5.4, bw * 0.42)
+			cross.material_override = _pharmacy_cross_mat
+			cross.position = Vector3(face_x - side * 0.95, 5.45, bw * 0.42)
 			cross.rotation_degrees.x = float(rot_z)
 			root.add_child(cross)
 
@@ -407,31 +444,30 @@ func _build_secondary_street_buildings(secondary_junctions: Array[Dictionary], _
 
 
 func _build_tropical_avenue_trees(curve: Curve3D, road_w: float, sw_w: float, sec_roads: Array) -> void:
-	# Batched MultiMeshInstance3D: ALL avenue trees rendered in ONLY 2 draw calls (zero PC stutter!)
+	# Batched MultiMeshInstance3D: ALL Douala avenue palms rendered in ONLY 2 draw calls (60 FPS on Intel HD / Mobile / Web!)
 	var total_len := curve.get_baked_length()
 	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.28, 0.22, 0.16)
+	trunk_mat.albedo_color = Color(0.32, 0.26, 0.20)
 	trunk_mat.roughness = 0.92
 
-	var leaf_mat := StandardMaterial3D.new()
-	leaf_mat.albedo_color = Color(0.14, 0.32, 0.12)
-	leaf_mat.roughness = 0.72
+	var frond_mat := StandardMaterial3D.new()
+	frond_mat.albedo_color = Color(0.13, 0.34, 0.13)
+	frond_mat.roughness = 0.68
 
 	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.14
+	trunk_mesh.top_radius = 0.13
 	trunk_mesh.bottom_radius = 0.24
-	trunk_mesh.height = 4.6
+	trunk_mesh.height = 7.4
+	trunk_mesh.radial_segments = 8
 	trunk_mesh.material = trunk_mat
 
-	var crown_mesh := SphereMesh.new()
-	crown_mesh.radius = 2.0
-	crown_mesh.height = 2.8
-	crown_mesh.radial_segments = 10
-	crown_mesh.rings = 6
-	crown_mesh.material = leaf_mat
+	# Tapered palm frond blade (instanced 6x in a radial fan at the crown)
+	var frond_mesh := BoxMesh.new()
+	frond_mesh.size = Vector3(0.55, 0.10, 3.1)
+	frond_mesh.material = frond_mat
 
 	var tree_positions: Array[Vector3] = []
-	var spacing := 36.0
+	var spacing := 34.0
 	var count := int(total_len / spacing)
 	for i in range(count):
 		var s_frac := (float(i) * spacing + 12.0) / total_len
@@ -456,20 +492,29 @@ func _build_tropical_avenue_trees(curve: Curve3D, road_w: float, sw_w: float, se
 	mm_trunks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mm_trunks)
 
-	var mm_crowns := MultiMeshInstance3D.new()
-	var mc := MultiMesh.new()
-	mc.transform_format = MultiMesh.TRANSFORM_3D
-	mc.mesh = crown_mesh
-	mc.instance_count = tree_positions.size() * 2
-	mm_crowns.multimesh = mc
-	mm_crowns.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mm_crowns)
+	const FRONDS_PER_PALM := 6
+	var mm_fronds := MultiMeshInstance3D.new()
+	var mf := MultiMesh.new()
+	mf.transform_format = MultiMesh.TRANSFORM_3D
+	mf.mesh = frond_mesh
+	mf.instance_count = tree_positions.size() * FRONDS_PER_PALM
+	mm_fronds.multimesh = mf
+	mm_fronds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_fronds)
 
 	for idx in range(tree_positions.size()):
 		var p := tree_positions[idx]
-		mt.set_instance_transform(idx, Transform3D(Basis.IDENTITY, p + Vector3(0.0, 2.3, 0.0)))
-		mc.set_instance_transform(idx * 2, Transform3D(Basis.IDENTITY.scaled(Vector3(1.1, 0.72, 1.1)), p + Vector3(0.0, 4.9, 0.0)))
-		mc.set_instance_transform(idx * 2 + 1, Transform3D(Basis.IDENTITY.scaled(Vector3(0.85, 0.65, 0.85)), p + Vector3(0.9, 4.4, 0.5)))
+		var lean := sin(float(idx) * 1.7) * 0.08
+		var h_scale := 0.92 + fposmod(float(idx) * 0.37, 0.30)
+		var trunk_b := Basis.from_euler(Vector3(lean, float(idx) * 1.1, lean * 0.6)).scaled(Vector3(1.0, h_scale, 1.0))
+		mt.set_instance_transform(idx, Transform3D(trunk_b, p + Vector3(0.0, 3.7 * h_scale, 0.0)))
+		var crown_top := p + Vector3(0.0, 7.25 * h_scale, 0.0)
+		for f_i in range(FRONDS_PER_PALM):
+			var yaw := (TAU * float(f_i) / float(FRONDS_PER_PALM)) + float(idx) * 0.4
+			var droop := 0.36 + (0.12 if (f_i % 2 == 0) else 0.0)
+			var fb := Basis.from_euler(Vector3(-droop, yaw, 0.0))
+			var offset := fb * Vector3(0.0, 0.0, 1.45)
+			mf.set_instance_transform(idx * FRONDS_PER_PALM + f_i, Transform3D(fb, crown_top + offset))
 
 
 func _near_junction(s_frac: float, side: float, sec_roads: Array, tol: float) -> bool:

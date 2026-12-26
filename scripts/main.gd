@@ -1278,6 +1278,24 @@ void fragment() {
 	ALPHA = clamp((f * 0.72 + bolt * 0.55 + 0.08) * fade, 0.0, 0.92);
 }
 """
+	# Atmospheric tropical storm lightning sky-flash (lights up wet Douala asphalt!)
+	var dir_lights := find_children("*", "DirectionalLight3D", true, false)
+	var active_sun: DirectionalLight3D = (dir_lights[0] as DirectionalLight3D) if not dir_lights.is_empty() else null
+	if active_sun != null and is_instance_valid(active_sun):
+		var orig_energy: float = active_sun.light_energy
+		var orig_col: Color = active_sun.light_color
+		active_sun.light_color = Color(0.76, 0.88, 1.0)
+		active_sun.light_energy = orig_energy + 3.2
+		var stw := create_tween()
+		stw.tween_property(active_sun, "light_energy", orig_energy, 0.16).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		stw.tween_interval(0.06)
+		stw.tween_property(active_sun, "light_energy", orig_energy + 2.1, 0.04)
+		stw.tween_property(active_sun, "light_energy", orig_energy, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		stw.tween_callback(func() -> void:
+			if is_instance_valid(active_sun):
+				active_sun.light_color = orig_col
+		)
+
 	for k in range(3):
 		var s_pos := fmod(lead_s + 30.0 + float(k) * 20.0, total_len)
 		var xf := curve.sample_baked_with_rotation(s_pos, true)
@@ -1286,6 +1304,30 @@ void fragment() {
 		var root := Node3D.new()
 		root.position = wpos
 		add_child(root)
+
+		# Vertical sky-to-asphalt lightning bolt flash on strike
+		var bolt_mesh := CylinderMesh.new()
+		bolt_mesh.top_radius = 0.09
+		bolt_mesh.bottom_radius = 0.22
+		bolt_mesh.height = 42.0
+		var bolt_mat := StandardMaterial3D.new()
+		bolt_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bolt_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bolt_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bolt_mat.albedo_color = Color(0.82, 0.94, 1.0, 0.95)
+		var bolt := MeshInstance3D.new()
+		bolt.mesh = bolt_mesh
+		bolt.material_override = bolt_mat
+		bolt.position = Vector3(0.0, 21.0, 0.0)
+		bolt.rotation_degrees = Vector3(randf_range(-5.0, 5.0), 0.0, randf_range(-6.0, 6.0))
+		bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(bolt)
+		var btw := create_tween()
+		btw.tween_property(bolt_mat, "albedo_color:a", 0.0, 0.28).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		btw.tween_callback(func() -> void:
+			if is_instance_valid(bolt):
+				bolt.queue_free()
+		)
 
 		var dome := MeshInstance3D.new()
 		var sph := SphereMesh.new()
