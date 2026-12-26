@@ -87,8 +87,8 @@ const TRACKS := [
 	{
 		"id": "savane_nord",
 		"name": "Savane du Nord",
-		"region": "Afrique • Grand Canyon",
-		"subtitle": "Pistes rapides à ciel ouvert, poussière dorée & courbes larges",
+		"region": "Cameroun • Rhumsiki / Extrême-Nord",
+		"subtitle": "Pistes latérite, pics volcaniques de Rhumsiki, baobabs & poussière dorée",
 		"difficulty": "FACILE",
 		"theme": "SAVANNA",
 		"default_time": "DAY",
@@ -104,14 +104,14 @@ const TRACKS := [
 		"has_split_route": true,
 		"split_start_frac": 0.55,
 		"split_end_frac": 0.68,
-		"split_sign": "◄ CANYON DIRECT   |   PISTE POUSSIÈRE BONUS ►",
+		"split_sign": "◄ COL DE RHUMSIKI   |   PISTE LATÉRITE BONUS ►",
 		"cliff_zones": [
 			{"start": 0.25, "end": 0.40, "side": 1.0},
 		],
 		"signs": [
-			{"title": "SAVANE DU NORD  •  PISTE LATÉRITE", "bg": Color(0.45, 0.24, 0.10)},
-			{"title": "COL DES ROCHERS  ↑  •  ATTENTION POUSSIÈRE", "bg": Color(0.56, 0.30, 0.10)},
-			{"title": "GRAND CANYON  →  •  PISTE RAPIDE", "bg": Color(0.45, 0.24, 0.10)},
+			{"title": "EXTRÊME-NORD  •  RHUMSIKI — MAROUA  ↑", "bg": Color(0.45, 0.24, 0.10)},
+			{"title": "PICS VOLCANIQUES  ↑  •  ATTENTION POUSSIÈRE", "bg": Color(0.56, 0.30, 0.10)},
+			{"title": "AXE GAROUA — MAROUA  →  •  PISTE RAPIDE", "bg": Color(0.45, 0.24, 0.10)},
 		],
 		"points": [
 			Vector3(0, 0, 85),
@@ -219,15 +219,15 @@ static func get_track(track_id: String) -> Dictionary:
 static func get_lighting_preset(theme: String, time_of_day: String) -> Dictionary:
 	if time_of_day == "NIGHT":
 		return {
-			"sky_energy": 0.16,
-			"exposure": 0.96,
-			"sun_color": Color(0.42, 0.56, 0.92),
-			"sun_energy": 0.42,
+			"sky_energy": 0.28,
+			"exposure": 1.04,
+			"sun_color": Color(0.54, 0.68, 0.96),
+			"sun_energy": 0.56,
 			"sun_rot": Vector3(-35.0, -110.0, 0.0),
-			"fog_color": Color(0.06, 0.09, 0.18),
-			"fog_density": 0.0022,
-			"glow_intensity": 0.68,
-			"glow_bloom": 0.18,
+			"fog_color": Color(0.08, 0.10, 0.16),
+			"fog_density": 0.0020,
+			"glow_intensity": 0.62,
+			"glow_bloom": 0.15,
 			"headlights_on": true,
 		}
 	elif theme == "SAVANNA":

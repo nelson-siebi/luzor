@@ -884,7 +884,7 @@ func _create_rtg_gantry(steel_mat: Material) -> Node3D:
 
 
 func _build_coastal_ocean_seafront() -> void:
-	# Shimmering animated ocean waterfront along the Douala Port seafront straightaway!
+	# Shimmering animated Wouri estuary waterfront along the Douala Port seafront straightaway!
 	var sea := MeshInstance3D.new()
 	sea.name = "CoastalOceanSeafront"
 	var pm := PlaneMesh.new()
@@ -895,16 +895,21 @@ func _build_coastal_ocean_seafront() -> void:
 	sh.code = """
 shader_type spatial;
 void fragment() {
-	vec2 uv = UV * 26.0;
-	float w = sin(uv.x * 2.4 + TIME * 1.6) * cos(uv.y * 2.1 - TIME * 1.2) * 0.5 + 0.5;
-	vec3 deep = vec3(0.03, 0.16, 0.28);
-	vec3 shallow = vec3(0.08, 0.34, 0.48);
-	vec3 foam = vec3(0.75, 0.88, 0.94);
+	vec2 uv = UV * 28.0;
+	float w1 = sin(uv.x * 2.2 + TIME * 1.4) * cos(uv.y * 1.9 - TIME * 1.1) * 0.5 + 0.5;
+	float w2 = sin(uv.x * 5.4 - TIME * 2.1 + uv.y * 3.1) * 0.5 + 0.5;
+	float w = w1 * 0.72 + w2 * 0.28;
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	vec3 deep = vec3(0.025, 0.13, 0.22);
+	vec3 shallow = vec3(0.07, 0.28, 0.39);
+	vec3 horizon_tint = vec3(0.45, 0.52, 0.58);
+	vec3 foam = vec3(0.78, 0.86, 0.90);
 	vec3 col = mix(deep, shallow, w);
-	col = mix(col, foam, smoothstep(0.86, 0.98, w) * 0.35);
+	col = mix(col, horizon_tint, fresnel * 0.42);
+	col = mix(col, foam, smoothstep(0.87, 0.98, w) * 0.28);
 	ALBEDO = col;
-	ROUGHNESS = 0.16;
-	METALLIC = 0.25;
+	ROUGHNESS = 0.12;
+	METALLIC = 0.18;
 }
 """
 	var smat := ShaderMaterial.new()
@@ -912,10 +917,10 @@ void fragment() {
 	sea.material_override = smat
 	add_child(sea)
 
-	# Concrete waterfront seawall parapet separating the coastal road from the ocean!
+	# Concrete waterfront seawall parapet separating the coastal road from the Wouri estuary
 	var wall_mat := StandardMaterial3D.new()
 	wall_mat.albedo_color = Color(0.56, 0.58, 0.60)
-	wall_mat.roughness = 0.82
+	wall_mat.roughness = 0.84
 	var seawall := MeshInstance3D.new()
 	var sbox := BoxMesh.new()
 	sbox.size = Vector3(2.4, 1.35, 360.0)
@@ -923,6 +928,122 @@ void fragment() {
 	seawall.position = Vector3(-15.5, 0.55, -110.0)
 	seawall.material_override = wall_mat
 	add_child(seawall)
+
+	# Iconic Pont du Wouri silhouette spanning across the estuary horizon
+	var bridge_root := Node3D.new()
+	bridge_root.name = "PontDuWouriLandmark"
+	bridge_root.position = Vector3(-155.0, 0.0, -140.0)
+	add_child(bridge_root)
+
+	var concrete_mat := StandardMaterial3D.new()
+	concrete_mat.albedo_color = Color(0.68, 0.69, 0.71)
+	concrete_mat.roughness = 0.82
+	var cable_mat := StandardMaterial3D.new()
+	cable_mat.albedo_color = Color(0.84, 0.86, 0.88)
+	cable_mat.metallic = 0.55
+	cable_mat.roughness = 0.38
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.albedo_color = Color(1.0, 0.58, 0.14)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(1.0, 0.52, 0.12)
+	beacon_mat.emission_energy_multiplier = 2.6
+
+	var deck := MeshInstance3D.new()
+	var dm := BoxMesh.new()
+	dm.size = Vector3(14.0, 2.4, 340.0)
+	deck.mesh = dm
+	deck.material_override = concrete_mat
+	deck.position = Vector3(0.0, 14.0, 0.0)
+	deck.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bridge_root.add_child(deck)
+
+	for pz in [-72.0, 72.0]:
+		var pylon := MeshInstance3D.new()
+		var pym := BoxMesh.new()
+		pym.size = Vector3(5.5, 58.0, 4.2)
+		pylon.mesh = pym
+		pylon.material_override = concrete_mat
+		pylon.position = Vector3(0.0, 29.0, float(pz))
+		pylon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bridge_root.add_child(pylon)
+
+		var beacon := MeshInstance3D.new()
+		var bm := SphereMesh.new()
+		bm.radius = 0.9
+		bm.height = 1.8
+		beacon.mesh = bm
+		beacon.material_override = beacon_mat
+		beacon.position = Vector3(0.0, 58.8, float(pz))
+		bridge_root.add_child(beacon)
+
+		# Stay cables fanning from pylon top to bridge deck
+		for dz in [-54.0, -34.0, -18.0, 18.0, 34.0, 54.0]:
+			var top_pt := Vector3(0.0, 54.0, float(pz))
+			var bot_pt := Vector3(0.0, 15.0, float(pz) + float(dz))
+			var diff := bot_pt - top_pt
+			var cab := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.16
+			cm.bottom_radius = 0.16
+			cm.height = diff.length()
+			cm.radial_segments = 5
+			cab.mesh = cm
+			cab.material_override = cable_mat
+			cab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cab.position = (top_pt + bot_pt) * 0.5
+			cab.basis = Basis.looking_at(diff.normalized(), Vector3.RIGHT) * Basis(Vector3.RIGHT, PI * 0.5)
+			bridge_root.add_child(cab)
+
+	# Coastal Douala waterfront palms along the seawall (2 batched MultiMesh draw calls)
+	var p_trunk_mat := StandardMaterial3D.new()
+	p_trunk_mat.albedo_color = Color(0.32, 0.25, 0.19)
+	p_trunk_mat.roughness = 0.92
+	var p_frond_mat := StandardMaterial3D.new()
+	p_frond_mat.albedo_color = Color(0.12, 0.34, 0.13)
+	p_frond_mat.roughness = 0.68
+
+	var p_trunk_mesh := CylinderMesh.new()
+	p_trunk_mesh.top_radius = 0.14
+	p_trunk_mesh.bottom_radius = 0.26
+	p_trunk_mesh.height = 8.0
+	p_trunk_mesh.radial_segments = 7
+	p_trunk_mesh.material = p_trunk_mat
+
+	var p_frond_mesh := BoxMesh.new()
+	p_frond_mesh.size = Vector3(0.60, 0.10, 3.3)
+	p_frond_mesh.material = p_frond_mat
+
+	const PALM_COUNT := 14
+	const FRONDS := 6
+	var mm_pt := MultiMeshInstance3D.new()
+	var mt := MultiMesh.new()
+	mt.transform_format = MultiMesh.TRANSFORM_3D
+	mt.mesh = p_trunk_mesh
+	mt.instance_count = PALM_COUNT
+	mm_pt.multimesh = mt
+	mm_pt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_pt)
+
+	var mm_pf := MultiMeshInstance3D.new()
+	var mf := MultiMesh.new()
+	mf.transform_format = MultiMesh.TRANSFORM_3D
+	mf.mesh = p_frond_mesh
+	mf.instance_count = PALM_COUNT * FRONDS
+	mm_pf.multimesh = mf
+	mm_pf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_pf)
+
+	for i in range(PALM_COUNT):
+		var z_pos := 45.0 - float(i) * 24.0
+		var base_p := Vector3(-18.2, 0.2, z_pos)
+		var lean := 0.10 + sin(float(i) * 1.4) * 0.05
+		var tb := Basis.from_euler(Vector3(0.0, float(i) * 0.9, lean))
+		mt.set_instance_transform(i, Transform3D(tb, base_p + Vector3(0.0, 4.0, 0.0)))
+		var top_p := base_p + Vector3(-0.45, 7.85, 0.0)
+		for fi in range(FRONDS):
+			var yaw := (TAU * float(fi) / float(FRONDS)) + float(i) * 0.5
+			var fb := Basis.from_euler(Vector3(-0.38, yaw, 0.0))
+			mf.set_instance_transform(i * FRONDS + fi, Transform3D(fb, top_p + fb * Vector3(0.0, 0.0, 1.55)))
 
 
 func _build_track_tunnel(start_frac: float, end_frac: float, accent_col: Color) -> void:
@@ -1067,45 +1188,59 @@ func _build_neon_expressway_arches() -> void:
 
 
 func _build_savanna_mesas() -> void:
-	# Sculpted terracotta sandstone canyon mesas around the Savanna circuit!
+	# Sculpted terracotta sandstone mesas + iconic Rhumsiki volcanic rock spires (Extrême-Nord Cameroun!)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 404
 	var length := path.curve.get_baked_length()
 	var mesa_mat := StandardMaterial3D.new()
 	mesa_mat.albedo_color = Color(0.68, 0.36, 0.18)
 	mesa_mat.roughness = 0.92
+
+	var spire_mat := StandardMaterial3D.new()
+	spire_mat.albedo_color = Color(0.36, 0.25, 0.20)
+	spire_mat.roughness = 0.94
+
 	for i in range(34):
 		var dist := float(i) * (length / 34.0)
 		var xf := path.curve.sample_baked_with_rotation(dist)
 		var side: float = 1.0 if i % 2 == 0 else -1.0
-		var lat := side * (track_width * 0.5 + rng.randf_range(34.0, 82.0))
+		var lat := side * (track_width * 0.5 + rng.randf_range(34.0, 86.0))
 		var pos := xf.origin + xf.basis * Vector3(lat, 0.0, 0.0)
 		if pos.distance_to(path.curve.get_closest_point(pos)) < track_width * 1.3:
 			continue
 		var m := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
-		cyl.top_radius = rng.randf_range(8.0, 18.0)
-		cyl.bottom_radius = cyl.top_radius * rng.randf_range(1.25, 1.55)
-		cyl.height = rng.randf_range(12.0, 34.0)
-		cyl.radial_segments = 7
+		if i % 5 == 0:
+			# Iconic Rhumsiki volcanic neck spire (dramatic vertical monolith on the horizon)
+			cyl.top_radius = rng.randf_range(2.8, 5.2)
+			cyl.bottom_radius = cyl.top_radius * rng.randf_range(2.2, 2.9)
+			cyl.height = rng.randf_range(44.0, 72.0)
+			cyl.radial_segments = 8
+			m.material_override = spire_mat
+		else:
+			cyl.top_radius = rng.randf_range(8.0, 18.0)
+			cyl.bottom_radius = cyl.top_radius * rng.randf_range(1.25, 1.55)
+			cyl.height = rng.randf_range(12.0, 34.0)
+			cyl.radial_segments = 7
+			m.material_override = mesa_mat
 		m.mesh = cyl
 		m.position = Vector3(pos.x, cyl.height * 0.5 - 0.5, pos.z)
 		m.rotation.y = rng.randf_range(0, TAU)
-		m.material_override = mesa_mat
 		add_child(m)
 
-
-	# Scatter lightweight procedural acacia trees & optimized boulders (avoids 198MB photoscan stutter on Savanna!)
+	# Scatter lightweight procedural acacia trees, iconic Cameroonian baobabs & optimized boulders
 	var boulder_scene: PackedScene = load("res://assets/environment/props/boulder_01/boulder_01.gltf") if ResourceLoader.exists("res://assets/environment/props/boulder_01/boulder_01.gltf") else null
-	for j in range(28):
-		var d2 := float(j) * (length / 28.0)
+	for j in range(32):
+		var d2 := float(j) * (length / 32.0)
 		var xf2 := path.curve.sample_baked_with_rotation(d2)
 		var s2: float = 1.0 if j % 2 == 0 else -1.0
-		var lat2 := s2 * (track_width * 0.5 + rng.randf_range(6.5, 22.0))
+		var lat2 := s2 * (track_width * 0.5 + rng.randf_range(7.0, 24.0))
 		var p2 := xf2.origin + xf2.basis * Vector3(lat2, 0.0, 0.0)
 		if p2.distance_to(path.curve.get_closest_point(p2)) < track_width * 0.65:
 			continue
-		if j % 2 == 0:
+		if j % 5 == 0:
+			_spawn_procedural_baobab(Vector3(p2.x, 0.0, p2.z), rng.randf_range(1.0, 1.35), rng.randf_range(0, TAU))
+		elif j % 2 == 0:
 			_spawn_procedural_savanna_tree(Vector3(p2.x, 0.0, p2.z), rng.randf_range(1.05, 1.55), rng.randf_range(0, TAU))
 		elif boulder_scene and j % 4 == 1:
 			var br: Node3D = boulder_scene.instantiate()
@@ -1114,6 +1249,43 @@ func _build_savanna_mesas() -> void:
 			var sc := rng.randf_range(1.6, 3.2)
 			br.scale = Vector3.ONE * sc
 			add_child(br)
+
+
+func _spawn_procedural_baobab(pos: Vector3, sc: float, yaw: float) -> void:
+	var tr := Node3D.new()
+	tr.position = pos
+	tr.rotation.y = yaw
+	tr.scale = Vector3.ONE * sc
+
+	var bark := StandardMaterial3D.new()
+	bark.albedo_color = Color(0.42, 0.34, 0.28)
+	bark.roughness = 0.92
+	var trunk := MeshInstance3D.new()
+	var tm := CylinderMesh.new()
+	tm.top_radius = 1.05
+	tm.bottom_radius = 1.65
+	tm.height = 6.2
+	tm.radial_segments = 9
+	trunk.mesh = tm
+	trunk.position = Vector3(0.0, 3.1, 0.0)
+	trunk.material_override = bark
+	tr.add_child(trunk)
+
+	var leaf := StandardMaterial3D.new()
+	leaf.albedo_color = Color(0.26, 0.36, 0.14)
+	leaf.roughness = 0.86
+	for off: Vector3 in [Vector3(0.0, 6.9, 0.0), Vector3(-2.1, 6.2, 0.8), Vector3(2.0, 6.3, -0.7), Vector3(0.4, 6.4, 1.8)]:
+		var crown := MeshInstance3D.new()
+		var cm := SphereMesh.new()
+		cm.radius = 2.6 if off.x == 0.0 else 1.9
+		cm.height = 2.2
+		cm.radial_segments = 9
+		cm.rings = 5
+		crown.mesh = cm
+		crown.position = off
+		crown.material_override = leaf
+		tr.add_child(crown)
+	add_child(tr)
 
 
 func _spawn_procedural_savanna_tree(pos: Vector3, sc: float, yaw: float) -> void:
