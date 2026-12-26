@@ -712,6 +712,8 @@ func _build_ui_shell() -> void:
 		if current_page == Page.GARAGE and _career_car_pick_mode:
 			_career_car_pick_mode = false
 			_switch_page(Page.CAREER, true)
+		elif current_page == Page.CIRCUITS:
+			_switch_page(Page.RACE_SETUP, true)
 		else:
 			_switch_page(Page.HOME, true)
 	)
@@ -774,7 +776,7 @@ func _build_ui_shell() -> void:
 
 	footer_hints_lbl = Label.new()
 	footer_hints_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer_hints_lbl.text = "[Entrée / A] Valider   •   [Échap / B] Retour   •   [Flèches / Stick] Naviguer   •   [LB / RB  ou  [ / ]] Onglets"
+	footer_hints_lbl.text = "[← / →] Choisir   •   [Entrée / A] Valider   •   [Échap / B] Retour"
 	footer_hints_lbl.add_theme_font_size_override("font_size", 10)
 	footer_hints_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 0.98, 0.88))
 	footer_hints_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.92))
@@ -1404,7 +1406,7 @@ func _build_page_race_setup() -> Control:
 	var hdr_row := HBoxContainer.new()
 	main_v.add_child(hdr_row)
 	var tit := Label.new()
-	tit.text = "COURSE SUR UN PC  (1 À 4 JOUEURS)"
+	tit.text = "COURSE RAPIDE  (1 À 4 JOUEURS)"
 	tit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tit.add_theme_font_size_override("font_size", 22)
 	tit.add_theme_color_override("font_color", Color.WHITE)
@@ -2332,18 +2334,18 @@ func _switch_page(page: Page, play_sound: bool = true) -> void:
 		header_breadcrumb_btn.visible = (page != Page.HOME)
 		var p_names := {
 			Page.CAREER: "CARRIÈRE",
-			Page.CIRCUITS: "CIRCUITS",
-			Page.RACE_SETUP: "COURSE RAPIDE",
-			Page.LAN: "MULTIJOUEUR LAN",
-			Page.ONLINE: "EN LIGNE",
+			Page.CIRCUITS: "JOUER  /  CIRCUITS",
+			Page.RACE_SETUP: "JOUER  /  COURSE RAPIDE",
+			Page.LAN: "MULTIJOUEUR  /  SALON LAN",
+			Page.ONLINE: "MULTIJOUEUR  /  EN LIGNE",
 			Page.GARAGE: "GARAGE",
 			Page.PROFILE: "PROFIL",
-			Page.SETTINGS: "OPTIONS",
+			Page.SETTINGS: "PARAMÈTRES",
 		}
 		if page == Page.GARAGE and _career_car_pick_mode:
-			header_breadcrumb_btn.text = "←  RETOUR CARRIÈRE   /   CHOISIR MA VOITURE"
+			header_breadcrumb_btn.text = "←  CARRIÈRE  /  CHOISIR MA VOITURE"
 		else:
-			header_breadcrumb_btn.text = "←  ACCUEIL   /   %s" % str(p_names.get(page, ""))
+			header_breadcrumb_btn.text = "←  %s" % str(p_names.get(page, "RETOUR"))
 
 	# Keep the live 3D studio & car visible behind EVERY screen (never hide behind an opaque black wall!)
 	if frosted_bg:
